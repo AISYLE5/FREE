@@ -1,0 +1,606 @@
+"""主页：任务列表（拖拽排序）、页头与设备状态、运行日志面板。"""
+
+from __future__ import annotations
+
+import contextlib
+from collections.abc import Callable
+
+from PySide6.QtCore import QRectF, QSize, Qt, Signal
+from PySide6.QtGui import QColor, QDropEvent, QFont, QIcon, QPainter, QPixmap
+from PySide6.QtWidgets import (
+    QAbstractItemView,
+    QFrame,
+    QHBoxLayout,
+    QLabel,
+    QListWidget,
+    QListWidgetItem,
+    QPlainTextEdit,
+    QSplitter,
+    QToolButton,
+    QVBoxLayout,
+    QWidget,
+)
+
+import free_app.ui.theme as _t
+from free_app.core.models import TaskDefinition
+from free_app.device.adb import AdbClient
+from free_app.device.mumu import MuMuError
+from free_app.ui.common import (
+    MAIN_ACTION_BUTTON_WIDTH,
+    MAIN_ICON_BUTTON_WIDTH,
+    PAGE_BASE_QSS,
+    refresh_style,
+    secondary_button,
+)
+
+
+def build_app_icon() -> QIcon:
+    """程序化绘制小尺寸多分辨率 FREE 图标，不依赖外部资源文件。"""
+
+    icon = QIcon()
+    for size in (16, 24, 32, 48, 64):
+        pixmap = QPixmap(size, size)
+        pixmap.fill(Qt.GlobalColor.transparent)
+        painter = QPainter(pixmap)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(QColor(_t.BRAND))
+        inset = max(1.0, size * 0.06)
+        painter.drawRoundedRect(
+            QRectF(inset, inset, size - inset * 2, size - inset * 2),
+            size * 0.18,
+            size * 0.18,
+        )
+        painter.setPen(QColor(_t.TEXT_ON_BRAND))
+        painter.setFont(
+            QFont("Microsoft YaHei", max(8, int(size * 0.54)), QFont.Weight.Bold)
+        )
+        painter.drawText(QRectF(0, 0, size, size), Qt.AlignmentFlag.AlignCenter, "F")
+        painter.end()
+        icon.addPixmap(pixmap)
+    return icon
+
+
+class _TaskList(QListWidget):
+    order_changed = Signal()
+
+    def dropEvent(self, event: QDropEvent) -> None:
+        super().dropEvent(event)
+        self.order_changed.emit()
+
+
+class MainPage(QWidget):
+    """主页控件；数据由窗口通过 ``set_*`` 方法推入，操作请求以信号发出。"""
+
+    task_order_changed = Signal()
+    start_current_requested = Signal()
+    start_all_requested = Signal()
+    stop_requested = Signal()
+    refresh_requested = Signal()
+    settings_requested = Signal()
+    task_manager_requested = Signal()
+
+    _UI_TASK_NAMES = {
+        "bilibili_exp": "哔哩哔哩 · 经验",
+        "bilibili_pts": "哔哩哔哩 · 积分",
+        "bilibili_share": "哔哩哔哩 · 分享",
+        "xiaoheihe": "小黑盒",
+        "hanserclub": "毛怪俱乐部",
+    }
+    _STATE_LABELS = {
+        "pending": "待执行",
+        "running": "运行中",
+        "success": "已完成",
+        "failed": "失败",
+        "stopped": "已停止",
+        "skipped": "未执行",
+        "completed_today": "今日已完成",
+    }
+    # 任务状态 → 列表行文字颜色。取值同样取自 ui_tokens，
+    # 让"界面一共用了哪些颜色"只有一个来源。
+    _STATE_COLORS = {
+        "pending": QColor(_t.TEXT_SECTION),
+        "running": QColor(_t.BRAND),
+        "success": QColor(_t.SUCCESS_TEXT_SOFT),
+        "failed": QColor(_t.DANGER_TEXT_ALT),
+        "stopped": QColor(_t.WARN_TEXT_DEEP),
+        "skipped": QColor(_t.TEXT_FAINT),
+        "completed_today": QColor(_t.SUCCESS_TEXT_SOFT),
+    }
+
+    def __init__(self, *, make_adb: Callable[[], AdbClient]) -> None:
+        super().__init__()
+        self.setObjectName("appRoot")
+        self._make_adb = make_adb
+        self.tasks: list[TaskDefinition] = []
+        self.task_by_id: dict[str, TaskDefinition] = {}
+        self.task_states: dict[str, str] = {}
+        self._refresh_active = False
+        self._refresh_started = 0.0
+        self._build_ui()
+        self._apply_style()
+
+    # ------------------------------------------------------------------ 构建
+
+    def _build_ui(self) -> None:
+        root_layout = QVBoxLayout(self)
+        root_layout.setContentsMargins(0, 22, 0, 0)
+        root_layout.setSpacing(14)
+        root_layout.addLayout(self._build_header())
+
+        task_panel = QFrame()
+        task_panel.setObjectName("surface")
+        # 与任务管理页的 280px 面板加其 2px 分隔条对齐。
+        task_panel.setFixedWidth(282)
+        task_layout = QVBoxLayout(task_panel)
+        task_layout.setContentsMargins(14, 14, 14, 14)
+        task_layout.setSpacing(8)
+
+        task_heading = QHBoxLayout()
+        task_heading.setSpacing(8)
+        task_title = QLabel("任务顺序")
+        task_title.setObjectName("taskSectionTitle")
+        task_title.setAlignment(
+            Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignBottom
+        )
+        task_hint = QLabel("拖拽排序")
+        task_hint.setObjectName("taskSortHint")
+        task_hint.setAlignment(
+            Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignBottom
+        )
+        self.task_meta_label = QLabel()
+        self.task_meta_label.setObjectName("mutedLabel")
+        task_heading.addWidget(task_title)
+        task_heading.addWidget(task_hint)
+        task_heading.addStretch(1)
+        task_heading.addWidget(self.task_meta_label)
+        task_layout.addLayout(task_heading)
+
+        self.task_list = _TaskList()
+        self.task_list.setObjectName("taskList")
+        self.task_list.setSpacing(7)
+        self.task_list.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.task_list.setVerticalScrollMode(
+            QAbstractItemView.ScrollMode.ScrollPerPixel
+        )
+        self.task_list.setDragDropMode(QAbstractItemView.DragDropMode.InternalMove)
+        self.task_list.setDefaultDropAction(Qt.DropAction.MoveAction)
+        self.task_list.setDragEnabled(True)
+        self.task_list.setAcceptDrops(True)
+        self.task_list.order_changed.connect(self.task_order_changed.emit)
+        task_layout.addWidget(self.task_list, 1)
+
+        # 右侧是纯日志面板：只包含日志视图，不含状态徽标与进度区。
+        log_panel = QFrame()
+        log_panel.setObjectName("statusPanel")
+        log_layout = QVBoxLayout(log_panel)
+        log_layout.setContentsMargins(0, 0, 0, 0)
+        log_layout.setSpacing(0)
+
+        self.log_view = QPlainTextEdit()
+        self.log_view.setObjectName("logView")
+        self.log_view.setReadOnly(True)
+        self.log_view.setLineWrapMode(QPlainTextEdit.LineWrapMode.NoWrap)
+        self.log_view.setFont(QFont("Microsoft YaHei", 9))
+        log_layout.addWidget(self.log_view, 1)
+
+        self.content_splitter = QSplitter(Qt.Orientation.Horizontal)
+        self.content_splitter.setObjectName("contentSplitter")
+        self.content_splitter.addWidget(task_panel)
+        self.content_splitter.addWidget(log_panel)
+        self.content_splitter.setHandleWidth(0)
+        self.content_splitter.setSizes([282, 800])
+        self.content_splitter.setCollapsible(0, False)
+        self.content_splitter.setStretchFactor(0, 0)
+        self.content_splitter.setStretchFactor(1, 1)
+        root_layout.addWidget(self.content_splitter, 1)
+
+    def _build_header(self) -> QHBoxLayout:
+        layout = QHBoxLayout()
+        layout.setContentsMargins(28, 0, 28, 0)
+        layout.setSpacing(12)
+        brand = QLabel("FREE")
+        brand.setObjectName("brandLabel")
+        brand.setFixedWidth(76)
+
+        title_column = QVBoxLayout()
+        title_column.setSpacing(1)
+        title = QLabel("MuMu 自动化控制台")
+        title.setObjectName("titleLabel")
+        self.subtitle_label = QLabel()
+        self.subtitle_label.setObjectName("mutedLabel")
+        title_column.addWidget(title)
+        title_column.addWidget(self.subtitle_label)
+        title_widget = QWidget()
+        title_widget.setFixedWidth(210)
+        title_widget.setLayout(title_column)
+
+        self.device_label = QLabel("设备：检查中…")
+        self.device_label.setObjectName("deviceBadge")
+        self.device_label.setProperty("state", "checking")
+        self.device_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.device_label.setFixedSize(216, 40)
+
+        layout.addWidget(brand)
+        layout.addWidget(title_widget)
+        layout.addWidget(self.device_label)
+        layout.addStretch(1)
+        action_bar = QFrame()
+        action_bar.setObjectName("mainActionBar")
+        action_bar.setLayout(self._build_action_bar())
+        # 固定总宽度，让头部的前导弹性区吸收"刷新"到
+        # "刷新中…"的宽度增长，避免挤压按钮。
+        action_bar.setFixedSize(640, 50)
+        layout.addWidget(action_bar)
+        return layout
+
+    def _build_action_bar(self) -> QHBoxLayout:
+        layout = QHBoxLayout()
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(8)
+        # 与任务管理页页头同一套按钮模板：只定宽、高度由样式表决定，
+        # 四个按钮同宽，执行状态切换只改文字不改几何，整排不会跳动。
+        self.task_manager_button = secondary_button(
+            "任务管理", width=MAIN_ACTION_BUTTON_WIDTH
+        )
+        self.task_manager_button.clicked.connect(self.task_manager_requested.emit)
+
+        self.run_all_button = secondary_button(
+            "执行全部", width=MAIN_ACTION_BUTTON_WIDTH
+        )
+        self.run_all_button.setProperty("runState", "idle")
+        self.run_all_button.clicked.connect(self.start_all_requested.emit)
+
+        self.start_button = secondary_button("执行", width=MAIN_ACTION_BUTTON_WIDTH)
+        self.start_button.setProperty("runState", "idle")
+        self.start_button.clicked.connect(self.start_current_requested.emit)
+
+        self.refresh_button = secondary_button("刷新", width=MAIN_ACTION_BUTTON_WIDTH)
+        self.refresh_button.clicked.connect(self.refresh_requested.emit)
+
+        self.settings_button = QToolButton()
+        self.settings_button.setObjectName("settingsButton")
+        self.settings_button.setText("⚙")
+        # 齿轮是图标字符而非界面文字；保持其符号字体，
+        # 这样它渲染为紧凑的单色图标，而不是回退字形。
+        # 宽度固定；高度与同排文字按钮一致（同一条样式表规则），
+        # 不再额外设 maximumHeight——那会让图标按钮比整排高出 2px。
+        self.settings_button.setFont(QFont("Segoe UI Symbol", 15))
+        self.settings_button.setFixedWidth(MAIN_ICON_BUTTON_WIDTH)
+        self.settings_button.clicked.connect(self.settings_requested.emit)
+
+        layout.addStretch(1)
+        layout.addWidget(self.task_manager_button)
+        layout.addWidget(self.run_all_button)
+        layout.addWidget(self.start_button)
+        layout.addWidget(self.refresh_button)
+        layout.addWidget(self.settings_button)
+        return layout
+
+    def _apply_style(self) -> None:
+        # 主页专有规则；取值全部来自 ui_tokens。
+        # `[runState]` 的按钮状态配色已收敛到 ui_common 的公共按钮规则，
+        # 此处不再重复定义。
+        self.setStyleSheet(
+            f"""
+            QMainWindow, QWidget#appRoot {{
+                background: {_t.SURFACE_PAGE};
+                color: {_t.TEXT_STRONG};
+            }}
+            QFrame#surface {{
+                background: {_t.SURFACE_CARD};
+                border: 1px solid {_t.BORDER_SOFT};
+                border-radius: 0;
+            }}
+            QFrame#mainActionBar {{
+                background: transparent;
+                border: none;
+                border-radius: {_t.RADIUS_MD}px;
+            }}
+            QLabel#brandLabel {{
+                color: {_t.BRAND};
+                font-size: {_t.FONT_TITLE}px;
+                font-weight: {_t.WEIGHT_BOLD};
+                padding-right: 5px;
+            }}
+            QLabel#titleLabel {{
+                color: {_t.TEXT_STRONG};
+                font-size: {_t.FONT_XL}px;
+                font-weight: {_t.WEIGHT_SEMIBOLD};
+            }}
+            QLabel#taskSectionTitle {{
+                color: {_t.TEXT_HEADING};
+                font-size: {_t.FONT_XL}px;
+                font-weight: {_t.WEIGHT_BOLD};
+            }}
+            QLabel#taskSortHint {{
+                color: {_t.TEXT_FAINT};
+                font-size: {_t.FONT_SM}px;
+            }}
+            QLabel#mutedLabel {{
+                color: {_t.TEXT_MUTED};
+                font-size: {_t.FONT_XS}px;
+            }}
+            QLabel#deviceBadge {{
+                min-width: 190px;
+                padding: {_t.PAD_XS}px {_t.PAD_SM}px;
+                border-radius: {_t.RADIUS_MD}px;
+                font-weight: {_t.WEIGHT_MEDIUM};
+            }}
+            QLabel#deviceBadge[state="ready"] {{
+                background: {_t.SUCCESS_FILL};
+                color: {_t.SUCCESS_TEXT};
+                border: 1px solid {_t.SUCCESS_LINE};
+            }}
+            QLabel#deviceBadge[state="checking"] {{
+                background: {_t.WARN_FILL};
+                color: {_t.WARN_TEXT};
+                border: 1px solid {_t.WARN_LINE};
+            }}
+            QLabel#deviceBadge[state="error"] {{
+                background: {_t.DANGER_FILL};
+                color: {_t.DANGER_TEXT_ALT};
+                border: 1px solid {_t.DANGER_LINE};
+            }}
+            QToolButton#settingsButton {{
+                min-width: {_t.BUTTON_WIDTH_ICON}px;
+                max-width: {_t.BUTTON_WIDTH_ICON}px;
+                padding: 0;
+                color: {_t.TEXT_BUTTON};
+                background: {_t.SURFACE_CARD};
+                border: 1px solid {_t.BORDER};
+                border-radius: {_t.RADIUS_MD}px;
+            }}
+            QToolButton#settingsButton:hover {{
+                color: {_t.BRAND_TEXT_SOFT};
+                background: {_t.BRAND_WASH_HOVER};
+                border-color: {_t.BRAND_LINE_HOVER};
+            }}
+            QToolButton#settingsButton:pressed {{
+                background: {_t.BRAND_WASH_PRESSED};
+                border-color: {_t.BRAND_LINE};
+            }}
+            QListWidget#taskList {{
+                background: transparent;
+                border: 0;
+                outline: 0;
+                padding: 2px 1px;
+            }}
+            QListWidget#taskList::item {{
+                background: {_t.SURFACE_SUBTLE};
+                border: 1px solid {_t.BORDER_SOFT};
+                border-radius: {_t.RADIUS_MD}px;
+                padding: 11px {_t.PAD_SM}px;
+                color: {_t.TEXT_SECTION};
+            }}
+            QListWidget#taskList::item:hover {{
+                background: {_t.BRAND_WASH_HOVER};
+                border-color: {_t.BRAND_LINE_SOFT};
+            }}
+            QListWidget#taskList::item:selected {{
+                background: {_t.BRAND_FILL};
+                border: 1px solid {_t.BRAND_LINE};
+                color: {_t.BRAND_TEXT};
+                outline: none;
+            }}
+            QPlainTextEdit#logView {{
+                background: {_t.SURFACE_SUBTLE};
+                color: {_t.TEXT_SECTION};
+                border: 1px solid {_t.BORDER_SOFT};
+                border-radius: 0;
+                padding: 9px;
+                selection-background-color: {_t.BRAND_WASH};
+                selection-color: {_t.TEXT};
+            }}
+            QSplitter#contentSplitter::handle {{
+                background: transparent;
+                width: 0px;
+            }}
+            QStatusBar {{
+                background: {_t.SURFACE_SECTION};
+                color: {_t.TEXT_MUTED_ALT};
+                border-top: 1px solid {_t.BORDER_SOFT};
+            }}
+            """
+            + PAGE_BASE_QSS
+        )
+
+    # ------------------------------------------------------------ 数据显示
+
+    def populate_tasks(self, *, select_first: bool) -> None:
+        """按当前 ``tasks`` 重建任务列表。"""
+
+        blocked = self.task_list.blockSignals(True)
+        try:
+            self.task_list.clear()
+            self.task_meta_label.setText(f"{len(self.tasks)} 个任务")
+            for task in self.tasks:
+                item = QListWidgetItem()
+                item.setData(Qt.ItemDataRole.UserRole, task.id)
+                item.setSizeHint(QSize(0, 70))
+                self.task_list.addItem(item)
+                self.update_task_item(task.id)
+            if select_first and self.tasks:
+                self.task_list.setCurrentRow(0)
+        finally:
+            self.task_list.blockSignals(blocked)
+
+    def tasks_in_list(self) -> list[TaskDefinition]:
+        """返回列表当前顺序对应的任务。"""
+
+        ordered: list[TaskDefinition] = []
+        for row in range(self.task_list.count()):
+            task = self._task_from_item(self.task_list.item(row))
+            if task is not None:
+                ordered.append(task)
+        return ordered
+
+    def selected_task(self) -> TaskDefinition | None:
+        return self._task_from_item(self.task_list.currentItem())
+
+    def _task_from_item(self, item: QListWidgetItem | None) -> TaskDefinition | None:
+        if item is None:
+            return None
+        return self.task_by_id.get(str(item.data(Qt.ItemDataRole.UserRole)))
+
+    def display_task_name(self, task: TaskDefinition) -> str:
+        return self._UI_TASK_NAMES.get(task.id, task.name)
+
+    def update_task_item(self, task_id: str) -> None:
+        for row in range(self.task_list.count()):
+            item = self.task_list.item(row)
+            if item.data(Qt.ItemDataRole.UserRole) != task_id:
+                continue
+            task = self.task_by_id[task_id]
+            state = self.task_states.get(task_id, "pending")
+            item.setText(
+                f"{row + 1:02d}  {self.display_task_name(task)}\n"
+                f"{self._STATE_LABELS.get(state, state)}  ·  {len(task.actions)} 个动作"
+            )
+            item.setForeground(
+                self._STATE_COLORS.get(state, self._STATE_COLORS["pending"])
+            )
+            return
+
+    def update_all_task_items(self) -> None:
+        for task in self.tasks_in_list():
+            self.update_task_item(task.id)
+
+    def select_task_in_list(self, task_id: str) -> None:
+        for row in range(self.task_list.count()):
+            item = self.task_list.item(row)
+            if item.data(Qt.ItemDataRole.UserRole) == task_id:
+                self.task_list.setCurrentRow(row)
+                self.task_list.scrollToItem(item)
+                return
+
+    # ------------------------------------------------------------ 运行反馈
+
+    def set_subtitle(self, text: str) -> None:
+        self.subtitle_label.setText(text)
+
+    def set_execution_controls(self, state: str, run_mode: str | None) -> None:
+        if state in ("running", "stopping"):
+            (
+                active_text,
+                active_enabled,
+                inactive_text,
+                inactive_enabled,
+                active_state,
+                inactive_state,
+            ) = {
+                "running": ("停止", True, "执行", False, "stop", "busy"),
+                "stopping": ("正在停止…", False, "执行", False, "stopping", "busy"),
+            }[state]
+            active = self.run_all_button if run_mode == "batch" else self.start_button
+            inactive = self.start_button if run_mode == "batch" else self.run_all_button
+            active.setText(active_text)
+            active.setEnabled(active_enabled)
+            inactive.setText(inactive_text)
+            inactive.setEnabled(inactive_enabled)
+        else:
+            self.run_all_button.setText("执行全部")
+            self.run_all_button.setEnabled(True)
+            self.start_button.setText("执行")
+            self.start_button.setEnabled(True)
+            active_state = "idle"
+            inactive_state = "idle"
+
+        self.run_all_button.setProperty(
+            "runState",
+            active_state if run_mode == "batch" and state != "idle" else inactive_state,
+        )
+        self.start_button.setProperty(
+            "runState",
+            active_state
+            if run_mode == "single" and state != "idle"
+            else inactive_state,
+        )
+        for button in (self.run_all_button, self.start_button):
+            refresh_style(button)
+
+    def set_task_enabled(self, enabled: bool) -> None:
+        self.task_list.setEnabled(enabled)
+
+    def clear_log(self) -> None:
+        self.log_view.clear()
+
+    # ------------------------------------------------------------ 设备状态
+
+    def set_device_status(self, state: str, text: str, *, refresh: bool = True) -> None:
+        self.device_label.setText(text)
+        self.device_label.setProperty("state", state)
+        if refresh:
+            refresh_style(self.device_label)
+
+    def mark_device_checking(self) -> None:
+        self.set_device_status("checking", "设备：检查中…")
+
+    def probe_device_status(self, settings: dict) -> tuple[str, str, str]:
+        """在 GUI 线程之外执行：连接 MuMu 并探测设备状态。
+
+        返回 ``(state, label_text, status_message)``；探测出现致命错误时
+        抛出异常，由调用方呈现失败状态。
+        """
+
+        adb = self._make_adb()
+        forwarded_address: str | None = None
+        try:
+            from free_app.ui import main_window as _mw
+
+            forwarded_address = _mw.mumu_adb_address_from_settings(settings)
+        except (MuMuError, OSError, ValueError, TypeError):
+            forwarded_address = None
+        if forwarded_address:
+            # 连接失败不致命：随后的设备列表探测会呈现真实状态。
+            with contextlib.suppress(Exception):
+                adb.connect(forwarded_address)
+        if not forwarded_address:
+            raise MuMuError("MuMu 未返回动态 ADB 地址")
+        devices = adb.list_devices()
+        selected = next(
+            (device for device in devices if device.serial == forwarded_address),
+            None,
+        )
+        if selected and selected.state == "device":
+            return "ready", f"MuMu · {selected.serial} · 可用", "MuMu ADB 设备可用"
+        if selected:
+            return (
+                "error",
+                f"MuMu · {selected.serial} · {selected.state}",
+                "MuMu 设备当前不可用",
+            )
+        return "error", "MuMu · 未找到设备", "未找到可用 MuMu ADB 设备"
+
+    # ------------------------------------------------------------ 刷新按钮
+
+    def begin_refresh(self) -> None:
+        self._refresh_active = True
+        self.refresh_button.setEnabled(False)
+        self.refresh_button.setText("刷新中…")
+
+    def refresh_busy(self) -> bool:
+        return self._refresh_active
+
+    def mark_refresh_started(self, timestamp: float) -> None:
+        self._refresh_started = timestamp
+
+    def refresh_started_at(self) -> float:
+        return self._refresh_started
+
+    def restore_refresh_button(self) -> None:
+        self._refresh_active = False
+        self.refresh_button.setText("刷新")
+        self.refresh_button.setEnabled(True)
+
+    def set_refresh_enabled(self, enabled: bool) -> None:
+        self.refresh_button.setEnabled(enabled)
+
+
+UI_TASK_NAMES = MainPage._UI_TASK_NAMES
+
+
+def task_display_name(task: TaskDefinition) -> str:
+    """任务显示名（不依赖页面实例，供窗口日志复用）。"""
+
+    return UI_TASK_NAMES.get(task.id, task.name)

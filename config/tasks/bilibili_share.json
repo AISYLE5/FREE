@@ -1,0 +1,85 @@
+{
+  "id": "bilibili_share",
+  "name": "哔哩哔哩 · 分享",
+  "package": "tv.danmaku.bili",
+  "actions": [
+    {
+      "type": "stop"
+    },
+    {
+      "type": "launch",
+      "wait_seconds": 10.0
+    },
+    {
+      "type": "swipe",
+      "x1": 540,
+      "y1": 1600,
+      "x2": 540,
+      "y2": 1200,
+      "duration_ms": 400
+    },
+    {
+      "type": "wait",
+      "seconds": 3
+    },
+    {
+      "retries": 2,
+      "type": "click",
+      "timeout_seconds": 15,
+      "locate": "ui",
+      "target": "text",
+      "texts": ["视频,%"],
+      "match_mode": "fuzzy"
+    },
+    {
+      "type": "click",
+      "timeout_seconds": 20,
+      "retries": 2,
+      "locate": "ui",
+      "target": "resource_id",
+      "resource_id": "tv.danmaku.bili:id/frame_share"
+    },
+    {
+      "type": "click",
+      "timeout_seconds": 20,
+      "retries": 2,
+      "locate": "ui",
+      "target": "text",
+      "texts": ["QQ"],
+      "match_mode": "exact"
+    },
+    {
+      "type": "click",
+      "timeout_seconds": 20,
+      "retries": 2,
+      "locate": "ui",
+      "target": "text",
+      "texts": ["${qq_group_name}"],
+      "match_mode": "fuzzy"
+    },
+    {
+      "type": "click",
+      "timeout_seconds": 20,
+      "retries": 2,
+      "locate": "ui",
+      "target": "text",
+      "texts": ["发送"],
+      "match_mode": "exact"
+    },
+    {
+      "type": "wait",
+      "seconds": 5
+    },
+    {
+      "type": "capture_screenshot"
+    },
+    {
+      "retries": 2,
+      "type": "click",
+      "timeout_seconds": 15,
+      "locate": "ui",
+      "target": "resource_id",
+      "resource_id": "com.tencent.mobileqq:id/dialogLeftBtn"
+    }
+  ]
+}

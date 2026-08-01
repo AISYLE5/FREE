@@ -1,0 +1,194 @@
+# FREE 架构说明
+
+FREE 是一个 **Windows 桌面端的安卓自动化工具**：通过 MuMu Player 12（`mumu-cli`）与 ADB
+控制模拟器内已登录的 App，按用户在「任务管理」中自定义的流程执行签到、领奖、分享等操作。
+
+本文描述项目当前的代码结构、数据流向与设计取舍。目录树见 [README](README.md)，模块实现见源码。
+
+## 1. 分层结构
+
+代码按依赖方向组织成七层：
+
+```mermaid
+flowchart TD
+    UI["ui/（Qt Widgets）"] --> RUN["runtime/"]
+    UI --> SVC["services/"]
+    UI --> CFG["config/"]
+    UI --> CORE["core/"]
+    RUN --> ENG["engine/"]
+    RUN --> DEV["device/"]
+    RUN --> SVC
+    RUN --> CFG
+    RUN --> CORE
+    SVC --> CFG
+    SVC --> CORE
+    ENG --> DEV
+    ENG --> CORE
+    DEV --> CORE
+    CFG --> CORE
+```
+
+各层的定位：
+
+| 层 | 内容 |
+| --- | --- |
+| `core` | 常量、数据模型、动作规格、日志格式、通用小工具。不含 Qt |
+| `config` | 设置清洗、设置读写、任务与动作库加载 |
+| `device` | ADB 封装、MuMu 控制、设备侧 UI 树解析、OCR |
+| `engine` | `AutomationEngine`：把任务定义翻译成设备操作 |
+| `runtime` | 工作线程、任务重试、实例锁、App 清理 |
+| `services` | 邮件通知、今日完成记录、回收站 |
+| `ui` | Qt 表现层：窗口、页面、控件、主题 |
+
+## 2. 设计取舍
+
+### 2.1 数据
+
+设置只经 `load_settings()` 清洗，动作参数只经 `validate_action_params()` 校验，
+完成记录只经 `sanitize_completions()` 清洗。下游拿到的是已解析的类型，不再各自做类型宽容。
+
+`settings.json` / `tasks/*.json` 是用户配置，走「取消/保存」语义；
+`task_completions.json` 是运行时状态，按格式校验、立即生效、可随时重建。两者不共用读写路径——
+否则「重置完成时间」会被「取消保存」回滚（写入时机见第 4 节）。
+
+### 2.2 样式
+
+颜色、圆角、字号、字重、间距定义在 `ui/theme.py`，QSS 写在 `ui/theme_qss.py`，
+页面模块只追加自己的例外规则。
+
+按钮有六个语义角色：`primaryButton` / `secondaryButton` / `neutralButton` /
+`dangerButton` / `runButton` / `stopButton`。差异只在配色，高度/圆角/内边距由样式表统一给出
+（常高 `CONTROL_HEIGHT`，紧凑场景用 `CONTROL_HEIGHT_COMPACT`），所以成排按钮天然对齐，
+执行状态切换只改文字不改几何、整排不跳动。
+
+`settingsTaskList` 这个 objectName 被 5 个列表共用（任务列表、复合动作列表、动作列表、
+内嵌步骤列表、动作编辑器里的步骤列表），分散在 `ui/task_manager.py` 的多个类里，
+因此样式放在 `theme_qss.LIST_QSS`。写进任一页面模块，另一处就取不到。
+
+### 2.3 模块组织
+
+跨模块调用的可替换符号（`TaskWorker` / `QMessageBox` / `download_model` 这类）
+走模块属性访问，而不是 `from ... import xxx`——后者在导入时把名字固定成快照，
+替换实现不会生效。
+
+一个类的方法写在同一个文件里。跨模块共用的样式、按钮工厂、消息框集中在
+`ui/theme_qss.py` 与 `ui/layout.py`，其余按功能分文件。
+
+不用 `sys.modules[__name__]` 造模块自别名，也不用 `__getattr__` 透传页面控件；
+调用方直接访问 `window.main_page.task_list` 这样的页面对象。
+
+### 2.4 表现层的模块划分
+
+`ui/` 按职责分文件：
+
+| 模块 | 职责 |
+| --- | --- |
+| `theme.py` / `theme_qss.py` | 设计令牌与全部 QSS |
+| `layout.py` | 按钮工厂、分页标题、表单与卡片骨架、滚动页面 |
+| `widgets.py` / `message_box.py` | 共享控件、中文消息框 |
+| `common.py` | 上述基础设施的对外入口 |
+| `background_task.py` / `run_log.py` | 后台任务派发、运行日志缓冲与落盘 |
+| `main_page.py` / `settings.py` / `task_manager.py` | 三个页面（含各自的外壳与对话框） |
+| `ocr_panel.py` / `completion_panel.py` | 设置页里两块独立分页：OCR 模型、今日完成 |
+| `action_editor.py` / `viewers.py` | 任务管理页的动作编辑器与嵌入式查看器 |
+| `main_window.py` | 窗口容器：页面切换、运行编排、退出收尾 |
+
+### 2.5 设备
+
+模拟器固定为 1080×1920 / 480dpi。引擎连接后会读一次设备规格，不一致时按任务失败处理
+（`engine._log_screen_info()`）。这是「点击坐标直接落屏」的前提。
+
+程序不猜 MuMu 装在哪里：`resolve_adb_path()` / `mumu_cli_path()` 只按「设置里的完整路径 →
+设置的安装目录下常见布局」查找，都没有就抛 `MuMuError` 提示去设置里选目录。返回一个不存在的
+默认路径会把真实原因（没配置）掩盖成「找不到 ADB: 某个用户从没填过的位置」。
+
+## 3. 动作系统
+
+**原子动作**由 `core/action_schema.ATOMIC_TYPES` 声明，`engine._ACTION_HANDLERS` 一一对应。
+两者在模块加载时比对，对不上会直接抛 `RuntimeError`。参数的唯一来源是 `ParamSpec`，
+本文不罗列。
+
+**复合动作**在加载期展开（`config.loader._expand_action`），因此引擎只认识原子动作。
+展开支持 `${var}` 占位符（含列表拼接与类型还原）、循环引用检测、外层 `retries` 下放。
+
+**上下文变量**：`detect` 写入 `<var>` / `_found` / `_coord`（命中文本中心坐标）/ `_count`；
+`if` 与 `loop_until` 读它们做分支与循环，`_coord` 可被后续动作用于 OCR 定位点击。
+
+**默认值**：`effective_parameters()` 填充文档化默认值，但不覆盖用户显式值，是引擎执行期
+解析的唯一入口。
+
+**两级重试**：动作级（`retries`，失败且还有次数时先 `adb reconnect()` 再等 1 秒）；
+任务级（批量模式按 `task_execution_counts`，成功即停，重试前做 App 清理与 ADB 重连）。
+
+**停止语义**：`request_stop()` 置位 `threading.Event`；引擎在动作前后、轮询循环内、
+`_sleep()` 的 0.2 秒分片里检查，命中抛 `StopRequested`，由 `run()` 捕获并返回 `RunStatus.STOPPED`。
+
+## 4. 运行时流程
+
+**单任务**：`MainWindow` → `QThread` + `TaskWorker` → 准备设备 → `engine.run(task)` → 清理 App →
+（按设置）关闭 MuMu → 邮件通知 → 清理旧输出 → `finished(RunResult)`。UI 收到后更新任务状态、
+写「今日完成」、刷新状态栏，再由 `_thread_finished()` 收尾。
+
+**批量比单任务多一次设备体检**：每个任务开始前调 `ensure_device_ready()`，位置在 `task_started`
+之前。外部程序会让设备变 `offline`，没有这一步后续任务会全部卡在「准备连接设备」，
+且因命中设备级故障而放弃重试，整批剩余部分直接报废。
+
+**「今日完成」的写入点在 UI 侧**：`MainWindow` 收到 `RunStatus.SUCCESS` 后才调 `mark_completed()`，
+worker 保持「只执行、不写状态文件」。读取点两个，都只看日历日：
+
+- 执行过滤——「执行全部」时若开了 `respect_today_completion`，把当天已完成的作为
+  `exclude_task_ids` 传给 `batch_tasks_to_run()`。单任务「执行」不做这层过滤。
+- 列表标记——`_apply_today_completion_states()` 是双向的：已完成的标「今日已完成」，
+  先前标过但现在（被重置或跨天）不算完成的退回「待执行」。它只降级 `completed_today`，
+  不碰真实运行结果。
+
+设置页的「今日完成」分页直接读写记录文件，因此不受「取消保存」影响。
+
+**线程模型**：任务执行走 `QThread` + worker；设备探测走 `BackgroundTask`；
+OCR 模型下载与 UI 树抓取各有专用 worker；设置页的一次性动作走 `BackgroundTaskOwner`。
+主线程只做 UI 刷新。
+
+## 5. 配置
+
+`load_settings()` 做白名单清洗：剔除未知键、类型归一、数值钳制、`mumu_directory` 由
+`adb_path` 推导。
+写入走 `update_settings()` 这一个读-改-写入口；相对路径由 `resolve_path()` 相对项目根目录解析。
+
+任务文件的 `id` 与文件名一致且全局唯一；`launch`/`stop` 若显式给包名则与任务包名一致。
+损坏文件被跳过并记为 `TaskFileError`（UI 提示、邮件附随），其余照常加载；无任何可用任务时
+整体报错。
+
+`task_completions.json` 用本地 naive 时间且只比较日历日——用户看到的「今天」就是记录里的日期。
+这也是 ruff `DTZ007`/`DTZ011` 对它放行的原因：带时区会让「今日」与用户看到的日期不一致。
+
+## 6. 测试
+
+`tests/` 按层划分，用 `pytest` 运行、`unittest.TestCase` 编写：
+
+| 文件 | 覆盖 |
+| --- | --- |
+| `test_action_schema.py` | 参数校验、默认值、描述文本 |
+| `test_config.py` | 设置清洗、设置读写、任务/动作库加载 |
+| `test_adb.py` / `test_ui_tree.py` | ADB 命令构造、设备选择、UI 树解析与文本匹配 |
+| `test_mumu.py` | CLI 封装、路径推导、实例准备与关闭 |
+| `test_engine.py` | 动作分派、轮询、重试、分支、截图 |
+| `test_runtime.py` | 任务重试循环、App 清理、实例锁 |
+| `test_worker.py` | 单任务/批量 worker 的收尾与设备恢复 |
+| `test_services.py` / `test_ocr.py` | 邮件、完成记录、回收站、OCR 下载与识别 |
+| `test_ui_*.py` | 窗口编排、页面、编辑器、查看器、共享控件 |
+
+`tests/conftest.py` 在任何 PySide6 导入前设 `QT_QPA_PLATFORM=offscreen`，无显示器也能跑。
+`tests/helpers.py` 提供 `sanitized_settings()`、`make_task()` 与 `FakeAdb`：设置一律走真实清洗，
+测试拿到的是生产代码同样会拿到的完整字典。
+
+涉及时间的逻辑（引擎轮询、MuMu 等待、任务重试）用可控时钟推进，不真的 sleep，整套跑完在数秒内。
+
+## 7. 扩展落点
+
+| 要加什么 | 改哪里 |
+| --- | --- |
+| 原子动作 | `action_schema.py` 加 `ParamSpec` → `engine._ACTION_HANDLERS` 登记处理器 → 补测试 |
+| 设置项 | `settings_schema.py` 白名单 + `ui/settings.py` 的 `_TOP_LEVEL_FIELDS` 加一条 `_FieldBinding` |
+| 运行时状态文件 | 照 `services/task_completions.py`：独立模块 + `sanitize_*()` + 缺失/损坏降级为空 |
+| 页面 | `ui/` 下独立模块，由 `main_window` 的 `QStackedWidget` 装配 |
+| 业务流程 | 不用改代码——在「任务管理」里编排任务与复合动作 |

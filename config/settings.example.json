@@ -1,0 +1,57 @@
+{
+  "adb_path": "",
+  "mumu_cli_path": "",
+  "mumu_vm_index": 0,
+  "auto_start_mumu": true,
+  "close_mumu_after_run": false,
+  "close_mumu_app_after_run": false,
+  "mumu_start_timeout_seconds": 30,
+  "mumu_poll_interval_seconds": 3,
+  "mumu_command_timeout_seconds": 10,
+  "cleanup_after_task": true,
+  "cleanup_delay_seconds": 5,
+  "task_order": [
+    "hanserclub",
+    "xiaoheihe",
+    "bilibili_exp",
+    "bilibili_pts",
+    "bilibili_share"
+  ],
+  "qq_group_name": "",
+  "mumu_directory": "",
+  "command_timeout_seconds": 10,
+  "log_directory": "logs",
+  "screenshot_directory": "screenshots",
+  "ocr_model_directory": "models",
+  "ocr_det_model": "PP-OCRv6_small_det",
+  "ocr_rec_model": "PP-OCRv6_small_rec",
+  "email_notification": {
+    "enabled": false,
+    "smtp_host": "smtp.qq.com",
+    "smtp_port": 465,
+    "smtp_security": "ssl",
+    "smtp_username": "",
+    "smtp_password": "",
+    "recipients": [],
+    "subject_prefix": "FREE",
+    "notify_on": [
+      "success",
+      "failed",
+      "stopped"
+    ],
+    "smtp_timeout_seconds": 30
+  },
+  "max_log_files": 10,
+  "max_screenshot_files": 20,
+  "cleanup_mode": "recycle",
+  "task_execution_counts": {
+    "hanserclub": 1,
+    "xiaoheihe": 1,
+    "bilibili_exp": 1,
+    "bilibili_pts": 1,
+    "bilibili_share": 1
+  },
+  "ocr_download_source": "auto",
+  "log_foreground_package": false,
+  "respect_today_completion": false
+}

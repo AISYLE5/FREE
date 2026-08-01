@@ -1,0 +1,517 @@
+from __future__ import annotations
+
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from free_app import engine as engine_module
+from free_app.core.action_schema import effective_parameters
+from free_app.core.constants import SCREEN_DENSITY, SCREEN_HEIGHT, SCREEN_WIDTH
+from free_app.core.models import Action, RunStatus
+from free_app.device.adb import AdbError, ScreenInfo
+from free_app.engine import ActionError, AutomationEngine, StopRequested
+
+from tests.helpers import FakeAdb, make_task
+
+OCR_XML = (
+    "<hierarchy>"
+    '<node text="每日签到" resource-id="com.demo:id/sign" class="android.widget.TextView" '
+    'clickable="true" enabled="true" visible-to-user="true" bounds="[0,0][200,60]" />'
+    "</hierarchy>"
+)
+
+
+def ocr_boxes(*texts: str):
+    """构造一个把固定文本映射到固定检测框的 OCR 客户端。"""
+
+    def client(_image: bytes) -> list[tuple[str, list[tuple[int, int]]]]:
+        return [(text, [(0, 0), (100, 0), (100, 100), (0, 100)]) for text in texts]
+
+    return client
+
+
+class EngineTestCase(unittest.TestCase):
+    def setUp(self) -> None:
+        # 引擎的等待与轮询都基于 time.monotonic()；用可控时钟推进，
+        # 测试既不会真的睡几秒，也不会在 no-op sleep 上空转。
+        self.clock = [0.0]
+        patcher = patch(
+            "free_app.engine.time.monotonic", side_effect=lambda: self.clock[0]
+        )
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def sleep(self, seconds: float) -> None:
+        self.clock[0] += max(0.0, float(seconds))
+
+    def make_engine(self, adb: FakeAdb | None = None, **kwargs) -> AutomationEngine:
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.logs: list[str] = []
+        kwargs.setdefault("log_callback", self.logs.append)
+        kwargs.setdefault("sleep_function", self.sleep)
+        return AutomationEngine(adb or FakeAdb(), Path(directory.name), **kwargs)
+
+    def run_action(self, engine: AutomationEngine, action: Action) -> None:
+        engine._execute(action)
+
+
+class RunTests(EngineTestCase):
+    def test_successful_run_reports_steps_and_connects(self) -> None:
+        adb = FakeAdb()
+        engine = self.make_engine(adb)
+        task = make_task(actions=[Action("back", {}), Action("wait", {"seconds": 0})])
+        result = engine.run(task)
+        self.assertEqual(result.status, RunStatus.SUCCESS)
+        self.assertEqual((result.completed_steps, result.total_steps), (2, 2))
+        self.assertEqual(adb.backs, 1)
+        self.assertTrue(any("任务完成" in line for line in self.logs))
+
+    def test_failure_saves_a_screenshot_and_reports_the_step(self) -> None:
+        adb = FakeAdb()
+        adb.dump_error = AdbError("boom")
+        engine = self.make_engine(adb)
+        task = make_task(actions=[Action("click", {"texts": ["签到"], "timeout_seconds": 0})])
+        result = engine.run(task)
+        self.assertEqual(result.status, RunStatus.FAILED)
+        self.assertEqual(result.failed_step, "点击文本: 签到")
+        self.assertIsNotNone(result.screenshot)
+        self.assertTrue(result.screenshot.exists())
+
+    def test_screenshots_can_be_disabled_entirely(self) -> None:
+        adb = FakeAdb()
+        adb.dump_error = AdbError("boom")
+        engine = self.make_engine(adb, screenshots_enabled=False)
+        task = make_task(actions=[Action("capture_screenshot", {}), Action("click", {"texts": ["签到"], "timeout_seconds": 0})])
+        result = engine.run(task)
+        self.assertIsNone(result.screenshot)
+        self.assertEqual(result.key_screenshots, ())
+        self.assertTrue(any("截图已禁用" in line for line in self.logs))
+
+    def test_stop_request_is_honoured_and_never_cleared(self) -> None:
+        engine = self.make_engine()
+        engine.request_stop()
+        result = engine.run(make_task())
+        self.assertEqual(result.status, RunStatus.STOPPED)
+        self.assertEqual(result.completed_steps, 0)
+        # 停止标志不会被后续运行清除：再次运行同样立即停止。
+        self.assertEqual(engine.run(make_task()).status, RunStatus.STOPPED)
+
+    def test_wrong_screen_specification_aborts_before_actions(self) -> None:
+        adb = FakeAdb()
+        adb.screen = ScreenInfo(720, 1280, 320)
+        engine = self.make_engine(adb)
+        result = engine.run(make_task())
+        self.assertEqual(result.status, RunStatus.FAILED)
+        self.assertIn("模拟器规格不符合固定要求", result.error or "")
+        self.assertEqual(adb.backs, 0)
+        self.assertEqual(
+            (SCREEN_WIDTH, SCREEN_HEIGHT, SCREEN_DENSITY), (1080, 1920, 480)
+        )
+
+
+class DispatchTests(EngineTestCase):
+    def test_basic_adb_actions_reach_the_device(self) -> None:
+        adb = FakeAdb()
+        engine = self.make_engine(adb)
+        self.run_action(engine, Action("back", {}))
+        self.run_action(engine, Action("swipe", {"x1": 1, "y1": 2, "x2": 3, "y2": 4, "duration_ms": 250}))
+        self.run_action(engine, Action("click", {"locate": "coordinate", "x": 5, "y": 6}))
+        self.run_action(engine, Action("wait", {"seconds": 0}))
+        self.assertEqual(adb.backs, 1)
+        self.assertEqual(adb.swipes, [(1, 2, 3, 4, 250)])
+        self.assertEqual(adb.taps, [(5, 6)])
+
+    def test_coordinates_are_clamped_to_the_screen(self) -> None:
+        adb = FakeAdb()
+        engine = self.make_engine(adb)
+        self.run_action(engine, Action("click", {"locate": "coordinate", "x": 99999, "y": -5}))
+        self.assertEqual(adb.taps, [(SCREEN_WIDTH - 1, 0)])
+
+    def test_unknown_and_invalid_actions_fail_explicitly(self) -> None:
+        engine = self.make_engine()
+        with self.assertRaisesRegex(ActionError, "不支持的动作类型"):
+            self.run_action(engine, Action("nope", {}))
+        with self.assertRaises(ActionError):
+            self.run_action(engine, Action("swipe", {"x1": 1, "y1": 2, "x2": 3, "y2": 4, "duration_ms": -1}))
+
+    def test_engine_fills_schema_defaults_before_dispatch(self) -> None:
+        engine = self.make_engine()
+        captured: dict[str, object] = {}
+
+        def fake_handler(_engine: AutomationEngine, params: dict) -> None:
+            captured.update(params)
+
+        # 分发表持有函数对象，替换必须打在表上。
+        with patch.dict(engine_module._ACTION_HANDLERS, {"click": fake_handler}):
+            engine._execute(Action("click", {"texts": ["签到"]}))
+        self.assertEqual(captured, effective_parameters("click", {"texts": ["签到"]}))
+
+    def test_lifecycle_actions_use_the_task_package(self) -> None:
+        adb = FakeAdb()
+        engine = self.make_engine(adb)
+        engine._current_task = make_task(package="demo.package")
+        self.run_action(engine, Action("stop", {}))
+        self.run_action(engine, Action("launch", {"wait_seconds": 0, "launch_attempts": 1}))
+        self.assertEqual(adb.stopped, ["demo.package"])
+        self.assertEqual(adb.launched, ["demo.package"])
+
+    def test_launch_retries_until_the_app_is_in_the_foreground(self) -> None:
+        adb = FakeAdb()
+        adb.launch_sets_foreground = False
+        engine = self.make_engine(adb)
+        engine._current_task = make_task(package="demo.package")
+        adb.foreground = "other.package"
+        with patch.object(adb, "launch", side_effect=lambda _p: setattr(adb, "foreground", "demo.package")):
+            self.run_action(engine, Action("launch", {"wait_seconds": 0, "launch_attempts": 3}))
+        self.assertTrue(any("启动尝试 1/3" in line for line in self.logs))
+
+    def test_foreground_probe_failure_does_not_block_launch(self) -> None:
+        adb = FakeAdb()
+        engine = self.make_engine(adb)
+        engine._current_task = make_task(package="demo.package")
+        with patch.object(adb, "current_package", side_effect=AdbError("no dumpsys")):
+            self.run_action(engine, Action("launch", {"wait_seconds": 0, "launch_attempts": 3}))
+        self.assertEqual(len(adb.launched), 1)
+        self.assertTrue(any("启动后前台读取失败" in line for line in self.logs))
+
+
+class RetryTests(EngineTestCase):
+    def test_retries_stop_after_the_first_success(self) -> None:
+        engine = self.make_engine()
+        with patch.object(engine, "_execute") as execute:
+            execute.side_effect = [ActionError("boom"), None]
+            engine._run_with_retries(Action("back", {"retries": 2}))
+        self.assertEqual(execute.call_count, 2)
+
+    def test_exhausted_retries_raise_the_last_error(self) -> None:
+        engine = self.make_engine()
+        with patch.object(engine, "_execute", side_effect=ActionError("boom")):
+            with self.assertRaisesRegex(ActionError, "boom"):
+                engine._run_with_retries(Action("back", {"retries": 1}))
+
+    def test_adb_errors_trigger_a_reconnect_between_attempts(self) -> None:
+        adb = FakeAdb()
+        engine = self.make_engine(adb)
+        with patch.object(adb, "reconnect") as reconnect, patch.object(
+            engine, "_execute", side_effect=[AdbError("offline"), None]
+        ):
+            engine._run_with_retries(Action("back", {"retries": 1}))
+        reconnect.assert_called_once()
+
+    def test_stop_request_is_never_retried(self) -> None:
+        engine = self.make_engine()
+        with patch.object(engine, "_execute", side_effect=StopRequested()):
+            with self.assertRaises(StopRequested):
+                engine._run_with_retries(Action("back", {"retries": 3}))
+
+
+class DetectTests(EngineTestCase):
+    def test_ocr_detect_writes_text_count_and_coordinate(self) -> None:
+        engine = self.make_engine(ocr_boxes_client=ocr_boxes("每日签到"))
+        engine._detect(
+            effective_parameters(
+                "detect",
+                {"texts": ["签到"], "match_mode": "fuzzy", "result_var": "state", "timeout_seconds": 0.01},
+            )
+        )
+        self.assertEqual(engine._context["state"], "签到")
+        self.assertTrue(engine._context["state_found"])
+        self.assertEqual(engine._context["state_count"], 1)
+        self.assertEqual(engine._context["state_coord"], (50, 50))
+
+    def test_ui_detect_writes_the_matched_target(self) -> None:
+        adb = FakeAdb()
+        adb.ui_xml = OCR_XML
+        engine = self.make_engine(adb)
+        engine._detect(
+            effective_parameters(
+                "detect",
+                {"locate": "ui", "texts": ["每日签到"], "result_var": "v", "timeout_seconds": 0.01},
+            )
+        )
+        self.assertEqual(engine._context["v"], "每日签到")
+        self.assertEqual(engine._context["v_coord"], (100, 30))
+
+    def test_detect_timeout_raises_or_writes_none(self) -> None:
+        engine = self.make_engine()
+        with self.assertRaisesRegex(ActionError, "检测超时"):
+            engine._detect(
+                effective_parameters(
+                    "detect", {"texts": ["签到"], "result_var": "v", "timeout_seconds": 0.01}
+                )
+            )
+        engine._detect(
+            effective_parameters(
+                "detect",
+                {
+                    "texts": ["签到"],
+                    "result_var": "v",
+                    "timeout_seconds": 0.01,
+                    "continue_on_timeout": True,
+                },
+            )
+        )
+        self.assertFalse(engine._context["v_found"])
+        self.assertEqual(engine._context["v_count"], 0)
+
+    def test_ocr_requires_a_client(self) -> None:
+        engine = self.make_engine()
+        # 缺客户端是轮询期错误：按超时结束，但原因写在日志里。
+        with self.assertRaisesRegex(ActionError, "检测超时"):
+            engine._detect(
+                effective_parameters(
+                    "detect", {"texts": ["签到"], "result_var": "v", "timeout_seconds": 0.01}
+                )
+            )
+
+    def test_malformed_ocr_boxes_are_normalized(self) -> None:
+        engine = self.make_engine(
+            ocr_boxes_client=lambda _image: [
+                ("", []),
+                ("文本", [(1, 2), "bad", (3,)]),
+                ("另一个", [(1, 2), (3, 4), (5, 6)]),
+                "garbage",
+            ]
+        )
+        boxes = engine._ocr_boxes()
+        self.assertEqual(boxes, [("文本", [(1, 2)]), ("另一个", [(1, 2), (3, 4), (5, 6)])])
+
+
+class ClickTests(EngineTestCase):
+    def test_ui_click_matches_the_first_available_target(self) -> None:
+        adb = FakeAdb()
+        engine = self.make_engine(adb)
+        self.run_action(
+            engine,
+            Action(
+                "click",
+                {"texts": ["nope", "领取"], "timeout_seconds": 0.01, "interval_seconds": 0.1},
+            ),
+        )
+        self.assertEqual(adb.taps, [(60, 50)])
+
+    def test_skip_condition_suppresses_the_click(self) -> None:
+        adb = FakeAdb()
+        engine = self.make_engine(adb)
+        self.run_action(
+            engine,
+            Action(
+                "click",
+                {"texts": ["领取"], "skip_if_texts": ["领取"], "timeout_seconds": 0.01},
+            ),
+        )
+        self.assertEqual(adb.taps, [])
+        self.assertTrue(any("跳过状态" in line for line in self.logs))
+
+    def test_ocr_click_taps_the_box_centre(self) -> None:
+        adb = FakeAdb()
+        engine = self.make_engine(adb, ocr_boxes_client=ocr_boxes("签到"))
+        self.run_action(
+            engine,
+            Action("click", {"locate": "ocr", "texts": ["签到"], "timeout_seconds": 0.01}),
+        )
+        self.assertEqual(adb.taps, [(50, 50)])
+
+    def test_disabled_or_unbounded_targets_raise(self) -> None:
+        adb = FakeAdb()
+        adb.ui_xml = (
+            '<hierarchy><node text="签到" clickable="false" enabled="false" '
+            'visible-to-user="true" bounds="[0,0][10,10]" /></hierarchy>'
+        )
+        engine = self.make_engine(adb)
+        with self.assertRaisesRegex(ActionError, "未找到可点击目标"):
+            self.run_action(
+                engine,
+                Action("click", {"texts": ["签到"], "timeout_seconds": 0.01}),
+            )
+        self.assertTrue(any("目标控件已禁用" in line for line in self.logs))
+
+    def test_missing_ui_target_times_out(self) -> None:
+        engine = self.make_engine()
+        with self.assertRaisesRegex(ActionError, "未找到可点击目标"):
+            self.run_action(
+                engine,
+                Action("click", {"texts": ["不存在"], "timeout_seconds": 0.01}),
+            )
+
+
+class BranchTests(EngineTestCase):
+    def test_if_runs_only_the_matching_branch(self) -> None:
+        adb = FakeAdb()
+        engine = self.make_engine(adb)
+        engine._context["v"] = "yes"
+        self.run_action(
+            engine,
+            Action(
+                "if",
+                {
+                    "var": "v",
+                    "equals": "yes",
+                    "then": [{"type": "back"}],
+                    "else": [{"type": "click", "locate": "coordinate", "x": 1, "y": 1}],
+                },
+            ),
+        )
+        self.assertEqual(adb.backs, 1)
+        self.assertEqual(adb.taps, [])
+
+    def test_booleans_and_strings_compare_equal(self) -> None:
+        adb = FakeAdb()
+        engine = self.make_engine(adb)
+        engine._context["v"] = True
+        self.run_action(
+            engine,
+            Action("if", {"var": "v", "equals": "true", "then": [{"type": "back"}]}),
+        )
+        self.assertEqual(adb.backs, 1)
+
+    def test_loop_until_stops_when_the_condition_matches(self) -> None:
+        adb = FakeAdb()
+        engine = self.make_engine(adb)
+        steps = [{"type": "back"}]
+        with patch.object(engine, "_run_nested_steps", side_effect=lambda *_a: engine._context.__setitem__("v", "done")):
+            self.run_action(
+                engine,
+                Action(
+                    "loop_until",
+                    {"var": "v", "equals": "done", "max_iterations": 3, "steps": steps},
+                ),
+            )
+        self.assertEqual(engine._context["v"], "done")
+
+    def test_loop_until_raises_after_max_iterations(self) -> None:
+        engine = self.make_engine()
+        with self.assertRaisesRegex(ActionError, "超过最大次数"):
+            self.run_action(
+                engine,
+                Action(
+                    "loop_until",
+                    {"var": "v", "equals": "x", "max_iterations": 2, "steps": [{"type": "back"}]},
+                ),
+            )
+
+    def test_nested_steps_reject_compound_and_bad_containers(self) -> None:
+        engine = self.make_engine()
+        with self.assertRaisesRegex(ActionError, "必须是动作列表"):
+            engine._run_nested_steps("x", "if then")
+        with self.assertRaisesRegex(ActionError, "必须是动作对象"):
+            engine._run_nested_steps(["x"], "if then")
+        with self.assertRaisesRegex(ActionError, "不支持复合动作"):
+            engine._run_nested_steps([{"type": "compound", "name": "x"}], "if then")
+
+
+class SwipeUntilTests(EngineTestCase):
+    def test_swipe_until_stops_as_soon_as_the_target_appears(self) -> None:
+        adb = FakeAdb()
+        engine = self.make_engine(adb)
+        results = iter([False, True])
+        with patch.object(engine, "_swipe_until_detected", side_effect=lambda *_a: next(results)):
+            self.run_action(
+                engine,
+                Action(
+                    "swipe_until",
+                    {
+                        "x1": 1, "y1": 2, "x2": 3, "y2": 4,
+                        "texts": ["签到"], "result_var": "v",
+                        "max_iterations": 3, "timeout_seconds": 0.01,
+                    },
+                ),
+            )
+        self.assertEqual(len(adb.swipes), 1)
+
+    def test_swipe_until_returns_immediately_when_already_visible(self) -> None:
+        adb = FakeAdb()
+        engine = self.make_engine(adb)
+        with patch.object(engine, "_swipe_until_detected", return_value=True):
+            self.run_action(
+                engine,
+                Action(
+                    "swipe_until",
+                    {
+                        "x1": 1, "y1": 2, "x2": 3, "y2": 4,
+                        "texts": ["签到"], "result_var": "v",
+                        "max_iterations": 3, "timeout_seconds": 0.01,
+                    },
+                ),
+            )
+        self.assertEqual(adb.swipes, [])
+
+    def test_swipe_until_raises_after_max_iterations(self) -> None:
+        engine = self.make_engine()
+        with patch.object(engine, "_swipe_until_detected", return_value=False):
+            with self.assertRaisesRegex(ActionError, "超过最大次数"):
+                self.run_action(
+                    engine,
+                    Action(
+                        "swipe_until",
+                        {
+                            "x1": 1, "y1": 2, "x2": 3, "y2": 4,
+                            "texts": ["签到"], "result_var": "v",
+                            "max_iterations": 2, "timeout_seconds": 0.01,
+                        },
+                    ),
+                )
+
+
+class ScreenshotTests(EngineTestCase):
+    def test_capture_screenshot_records_a_key_screenshot(self) -> None:
+        engine = self.make_engine()
+        engine._current_task = make_task("demo")
+        self.run_action(engine, Action("capture_screenshot", {}))
+        self.assertEqual(len(engine._key_screenshots), 1)
+        self.assertTrue(engine._key_screenshots[0].exists())
+
+    def test_screenshot_failures_never_break_the_action(self) -> None:
+        adb = FakeAdb()
+        engine = self.make_engine(adb)
+        engine._current_task = make_task("demo")
+        with patch.object(adb, "screenshot", side_effect=AdbError("no screen")):
+            self.run_action(engine, Action("capture_screenshot", {}))
+        self.assertEqual(engine._key_screenshots, [])
+        self.assertTrue(any("关键页面截图失败" in line for line in self.logs))
+
+    def test_snapshot_reports_node_statistics(self) -> None:
+        engine = self.make_engine()
+        engine._snapshot()
+        self.assertTrue(any("UI hierarchy 识别成功" in line for line in self.logs))
+        self.assertTrue(any("nodes=2" in line for line in self.logs))
+
+    def test_snapshot_converts_dump_failures_to_action_errors(self) -> None:
+        adb = FakeAdb()
+        adb.dump_error = AdbError("could not get idle state")
+        engine = self.make_engine(adb)
+        with self.assertRaisesRegex(ActionError, "读取当前页面失败"):
+            engine._snapshot()
+        adb.dump_error = None
+        adb.ui_xml = "<hierarchy><node"
+        with self.assertRaisesRegex(ActionError, "读取当前页面失败"):
+            engine._snapshot()
+
+    def test_foreground_logging_is_opt_in(self) -> None:
+        adb = FakeAdb()
+        engine = self.make_engine(adb)
+        engine._log_current_package("动作")
+        self.assertTrue(any("动作: 未知" in line for line in self.logs))
+        with patch.object(adb, "current_package", side_effect=AdbError("x")):
+            engine._log_current_package("动作")
+        self.assertTrue(any("读取失败" in line for line in self.logs))
+
+
+class ShippedTaskTests(EngineTestCase):
+    def test_shipped_tasks_execute_in_a_fake_environment(self) -> None:
+        from free_app.config import load_task_directory
+
+        from tests.helpers import PROJECT_ROOT
+
+        tasks, errors = load_task_directory(PROJECT_ROOT / "config" / "tasks")
+        self.assertEqual(errors, [])
+        adb = FakeAdb()
+        engine = self.make_engine(adb)
+        for task in tasks:
+            with self.subTest(task=task.id):
+                engine._stop_event.clear()
+                result = engine.run(task)
+                self.assertIn(result.status, {RunStatus.SUCCESS, RunStatus.FAILED})
+                self.assertGreater(result.total_steps, 0)
