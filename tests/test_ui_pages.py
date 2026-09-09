@@ -55,12 +55,12 @@ class SettingsDialogTests(PageTestCase):
         dialog.auto_start_mumu.setCurrentIndex(
             dialog.auto_start_mumu.findData(False)
         )
-        dialog.qq_group_name_edit.setText("新群名")
+        dialog.mumu_directory_edit.setText("D:/MuMu")
         self.assertTrue(dialog.has_unsaved_changes())
         dialog._save()
         saved = json.loads(self.settings_path.read_text(encoding="utf-8"))
         self.assertIs(saved["auto_start_mumu"], False)
-        self.assertEqual(saved["qq_group_name"], "新群名")
+        self.assertEqual(saved["mumu_directory"], "D:/MuMu")
         self.assertFalse(dialog.has_unsaved_changes())
 
     def test_saving_writes_only_native_fields(self) -> None:
@@ -79,7 +79,7 @@ class SettingsDialogTests(PageTestCase):
 
     def test_dirty_dialog_asks_before_discarding(self) -> None:
         dialog = self.make_dialog()
-        dialog.qq_group_name_edit.setText("changed")
+        dialog.mumu_directory_edit.setText("changed")
         with patch("free_app.ui.settings.confirm_dialog", return_value=False) as confirm:
             dialog.reject()
         confirm.assert_called_once()

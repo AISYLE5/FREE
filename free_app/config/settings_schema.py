@@ -44,7 +44,6 @@ NATIVE_SETTING_KEYS = {
     "cleanup_after_task",
     "cleanup_delay_seconds",
     "task_order",
-    "qq_group_name",
     "mumu_directory",
     "command_timeout_seconds",
     "log_directory",
@@ -115,7 +114,6 @@ def _sanitize_settings(settings: dict[str, Any]) -> dict[str, Any]:
     for key in (
         "adb_path",
         "mumu_cli_path",
-        "qq_group_name",
     ):
         if not isinstance(sanitized.get(key), str):
             sanitized[key] = ""

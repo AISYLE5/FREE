@@ -17,7 +17,6 @@
     "bilibili_pts",
     "bilibili_share"
   ],
-  "qq_group_name": "",
   "mumu_directory": "",
   "command_timeout_seconds": 10,
   "log_directory": "logs",

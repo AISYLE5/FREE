@@ -98,10 +98,7 @@ class MainWindow(QMainWindow):
 
         self.settings = load_settings(self.settings_path)
 
-        raw_tasks, config_errors = load_task_directory(
-            self.tasks_directory,
-            variables={"qq_group_name": self.settings.get("qq_group_name", "")},
-        )
+        raw_tasks, config_errors = load_task_directory(self.tasks_directory)
 
         self.config_errors = list(config_errors)
 
@@ -313,10 +310,7 @@ class MainWindow(QMainWindow):
         """
 
         try:
-            raw_tasks, config_errors = load_task_directory(
-                self.tasks_directory,
-                variables={"qq_group_name": self.settings.get("qq_group_name", "")},
-            )
+            raw_tasks, config_errors = load_task_directory(self.tasks_directory)
 
         except (OSError, ValueError) as exc:
             QMessageBox.warning(self, "任务加载失败", str(exc))

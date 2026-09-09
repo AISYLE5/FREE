@@ -220,12 +220,6 @@ _TOP_LEVEL_FIELDS: tuple[_FieldBinding, ...] = (
         lambda d, v: d.mumu_directory_edit.setText(str(v)),
     ),
     _FieldBinding(
-        "qq_group_name",
-        lambda d: d.qq_group_name_edit.text().strip(),
-        lambda s: str(s.get("qq_group_name", "")),
-        lambda d, v: d.qq_group_name_edit.setText(str(v)),
-    ),
-    _FieldBinding(
         "ocr_download_source",
         lambda d: d.ocr_panel.download_source_combo.currentData(),
         lambda s: str(s.get("ocr_download_source", AUTO_SOURCE)),
@@ -325,10 +319,7 @@ class SettingsDialog(BackgroundTaskOwner, QDialog):
         self.embedded = embedded
         self.settings = load_settings(settings_path)
         tasks_directory = self.base_directory / "config" / "tasks"
-        raw_tasks, _config_errors = load_task_directory(
-            tasks_directory,
-            variables={"qq_group_name": self.settings.get("qq_group_name", "")},
-        )
+        raw_tasks, _config_errors = load_task_directory(tasks_directory)
         self.tasks = order_tasks(raw_tasks, self.settings.get("task_order"))
         self._model_root = model_root(self.settings, self.base_directory)
         self.ocr_panel = OcrModelPanel(self.settings, self._model_root)
@@ -510,9 +501,6 @@ class SettingsDialog(BackgroundTaskOwner, QDialog):
         mumu_folder_row.addWidget(self.mumu_browse_button)
         runtime_form.addRow("模拟器文件夹", mumu_folder_row)
 
-        self.qq_group_name_edit = QLineEdit()
-        runtime_form.addRow("转发对象名称", self.qq_group_name_edit)
-
         instance_row = QHBoxLayout()
         instance_row.setSpacing(8)
         self.mumu_vm_index_combo = SettingsComboBox()
@@ -614,10 +602,7 @@ class SettingsDialog(BackgroundTaskOwner, QDialog):
         """重读任务目录并重建执行次数页与今日完成页的行。"""
 
         tasks_directory = self.base_directory / "config" / "tasks"
-        raw_tasks, _config_errors = load_task_directory(
-            tasks_directory,
-            variables={"qq_group_name": self.settings.get("qq_group_name", "")},
-        )
+        raw_tasks, _config_errors = load_task_directory(tasks_directory)
         self.tasks = order_tasks(raw_tasks, self.settings.get("task_order"))
         self._task_execution_combos.clear()
         new_page = self._build_retry_page()

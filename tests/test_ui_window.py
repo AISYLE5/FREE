@@ -112,7 +112,7 @@ class MainWindowTestCase(unittest.TestCase):
         config = self.base / "config"
         config.mkdir()
         (config / "settings.json").write_text(
-            json.dumps({"qq_group_name": "测试群"}, ensure_ascii=False), encoding="utf-8"
+            json.dumps({"mumu_vm_index": 0}, ensure_ascii=False), encoding="utf-8"
         )
         shutil.copytree(PROJECT_ROOT / "config" / "tasks", config / "tasks")
         actions = PROJECT_ROOT / "config" / "actions"

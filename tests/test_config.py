@@ -168,23 +168,23 @@ class SettingsIoTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             base = Path(directory)
             template = write_json(
-                base / "settings.example.json", {"qq_group_name": "模板"}
+                base / "settings.example.json", {"mumu_vm_index": 1}
             )
             path = base / "settings.json"
             self.assertTrue(ensure_settings_file(path, template))
-            self.assertEqual(load_settings(path)["qq_group_name"], "模板")
-            save_settings(path, {"qq_group_name": "用户"})
+            self.assertEqual(load_settings(path)["mumu_vm_index"], 1)
+            save_settings(path, {"mumu_vm_index": 2})
             self.assertFalse(ensure_settings_file(path, template))
-            self.assertEqual(load_settings(path)["qq_group_name"], "用户")
+            self.assertEqual(load_settings(path)["mumu_vm_index"], 2)
 
     def test_update_settings_merges_with_disk_content(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "settings.json"
-            save_settings(path, {"qq_group_name": "旧", "mumu_vm_index": 2})
-            merged = update_settings(path, {"qq_group_name": "新"})
-            self.assertEqual(merged["qq_group_name"], "新")
+            save_settings(path, {"mumu_vm_index": 2, "max_log_files": 10})
+            merged = update_settings(path, {"max_log_files": 20})
+            self.assertEqual(merged["max_log_files"], 20)
             self.assertEqual(merged["mumu_vm_index"], 2)
-            self.assertEqual(load_settings(path)["qq_group_name"], "新")
+            self.assertEqual(load_settings(path)["max_log_files"], 20)
 
 
 class TaskLoaderTests(unittest.TestCase):

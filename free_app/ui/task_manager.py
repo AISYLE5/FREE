@@ -1022,10 +1022,7 @@ class TaskManagerWidget(BackgroundTaskOwner, QWidget):
         loaded: dict[str, dict[str, Any]] = {}
         # 原始 JSON 与校验结果一次读出，编辑器不再二次加载任务文件。
         with contextlib.suppress(FileNotFoundError, OSError, ValueError):
-            _tasks, _errors, loaded = load_task_directory_raw(
-                tasks_directory,
-                variables={"qq_group_name": self.settings.get("qq_group_name", "")},
-            )
+            _tasks, _errors, loaded = load_task_directory_raw(tasks_directory)
         ordered_ids: list[str] = []
         saved_order = self.settings.get("task_order")
         if isinstance(saved_order, list):
@@ -2219,11 +2216,7 @@ class TaskManagerWidget(BackgroundTaskOwner, QWidget):
         entry = entries[row]
         package = self.task_package_edit.text().strip()
         task_name = name_edit.text().strip() or default_name
-        expanded, error = expand_action_for_run(
-            entry,
-            self._compound_library,
-            {"qq_group_name": self.settings.get("qq_group_name", "")},
-        )
+        expanded, error = expand_action_for_run(entry, self._compound_library)
         if error:
             QMessageBox.warning(self, f"无法运行{kind_label}", error)
             return

@@ -48,7 +48,7 @@
       "retries": 2,
       "locate": "ui",
       "target": "text",
-      "texts": ["${qq_group_name}"],
+      "texts": ["转发群"],
       "match_mode": "fuzzy"
     },
     {
