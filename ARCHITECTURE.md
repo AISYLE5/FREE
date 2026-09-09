@@ -89,7 +89,7 @@ flowchart TD
 | `common.py` | 上述基础设施的对外入口 |
 | `background_task.py` / `run_log.py` | 后台任务派发、运行日志缓冲与落盘 |
 | `main_page.py` / `settings.py` / `task_manager.py` | 三个页面（含各自的外壳与对话框） |
-| `ocr_panel.py` / `completion_panel.py` | 设置页里两块独立分页：OCR 模型、今日完成 |
+| `ocr_panel.py` / `completion_panel.py` | 设置页里两块独立分页：OCR 模型、任务执行（执行次数 + 今日完成） |
 | `action_editor.py` / `viewers.py` | 任务管理页的动作编辑器与嵌入式查看器 |
 | `main_window.py` | 窗口容器：页面切换、运行编排、退出收尾 |
 
@@ -142,7 +142,8 @@ worker 保持「只执行、不写状态文件」。读取点两个，都只看�
   先前标过但现在（被重置或跨天）不算完成的退回「待执行」。它只降级 `completed_today`，
   不碰真实运行结果。
 
-设置页的「今日完成」分页直接读写记录文件，因此不受「取消保存」影响。
+设置页的「任务执行」分页同时容纳执行次数（随「保存」写盘）与完成记录（直接读写记录文件，
+因此不受「取消保存」影响）。
 
 **线程模型**：任务执行走 `QThread` + worker；设备探测走 `BackgroundTask`；
 OCR 模型下载与 UI 树抓取各有专用 worker；设置页的一次性动作走 `BackgroundTaskOwner`。

@@ -13,7 +13,7 @@ from free_app.ui.completion_panel import CompletionPanel
 from free_app.ui.settings import SettingsDialog, create_embedded_dialog
 from free_app.ui.task_manager import TaskManagerPage
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QListWidget
 
 from tests.helpers import PROJECT_ROOT
 
@@ -55,12 +55,12 @@ class SettingsDialogTests(PageTestCase):
         dialog.auto_start_mumu.setCurrentIndex(
             dialog.auto_start_mumu.findData(False)
         )
-        dialog.mumu_directory_edit.setText("D:/MuMu")
+        dialog.max_log_files_edit.setText("42")
         self.assertTrue(dialog.has_unsaved_changes())
         dialog._save()
         saved = json.loads(self.settings_path.read_text(encoding="utf-8"))
         self.assertIs(saved["auto_start_mumu"], False)
-        self.assertEqual(saved["mumu_directory"], "D:/MuMu")
+        self.assertEqual(saved["max_log_files"], 42)
         self.assertFalse(dialog.has_unsaved_changes())
 
     def test_saving_writes_only_native_fields(self) -> None:
@@ -79,7 +79,7 @@ class SettingsDialogTests(PageTestCase):
 
     def test_dirty_dialog_asks_before_discarding(self) -> None:
         dialog = self.make_dialog()
-        dialog.mumu_directory_edit.setText("changed")
+        dialog.max_log_files_edit.setText("7")
         with patch("free_app.ui.settings.confirm_dialog", return_value=False) as confirm:
             dialog.reject()
         confirm.assert_called_once()
@@ -98,11 +98,21 @@ class SettingsDialogTests(PageTestCase):
         dialog.smtp_security.setCurrentIndex(dialog.smtp_security.findData("ssl"))
         self.assertEqual(dialog.smtp_port.text(), "2525")
 
+    def test_navigation_merges_execution_and_completion_pages(self) -> None:
+        dialog = self.make_dialog()
+        self.assertEqual(dialog.stack.count(), 4)
+        nav = dialog.findChild(QListWidget, "settingsNav")
+        self.assertIsNotNone(nav)
+        self.assertEqual(nav.count(), 4)
+        self.assertIn("任务执行", [nav.item(row).text() for row in range(nav.count())])
+
     def test_execution_count_rows_follow_the_task_list(self) -> None:
         dialog = self.make_dialog()
-        self.assertEqual(len(dialog._task_execution_combos), len(dialog.tasks))
-        task_id, combo = next(iter(dialog._task_execution_combos.items()))
+        combos = dialog.completion_panel.execution_combos
+        self.assertEqual(len(combos), len(dialog.tasks))
+        task_id, combo = next(iter(combos.items()))
         combo.setValue(3)
+        self.assertTrue(dialog.has_unsaved_changes())
         dialog._save()
         saved = json.loads(self.settings_path.read_text(encoding="utf-8"))
         self.assertEqual(saved["task_execution_counts"][task_id], 3)
@@ -154,8 +164,10 @@ class CompletionPanelTests(PageTestCase):
         panel = CompletionPanel(self.settings_path, lambda: tasks)
         self.addCleanup(panel.deleteLater)
         panel.refresh_rows()
-        self.assertIn("今日已完成", panel.rows["today"][0].text())
-        self.assertIn("01-01 08:00", panel.rows["old"][0].text())
+        today_text = panel.rows["today"][0].text()
+        # 只显示完成时刻（MM-DD HH:MM），不带「今日 / 未完成」等前缀。
+        self.assertRegex(today_text, r"^\d{2}-\d{2} \d{2}:\d{2}$")
+        self.assertEqual(panel.rows["old"][0].text(), "01-01 08:00")
 
     def test_reset_one_requires_confirmation(self) -> None:
         from tests.helpers import make_task

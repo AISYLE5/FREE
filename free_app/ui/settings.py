@@ -1,8 +1,8 @@
 """设置页与设置对话框（含 OCR 模型下载）。
 
 ``SettingsPage``：设置页面外壳（页头 + 内容区）。
-``SettingsDialog``：MuMu/ADB 路径、执行与清理、重试、今日完成、OCR 模型选择与
-下载、SMTP 邮件的分页设置；``_FieldBinding`` 一张表驱动控件的读写与收集，保存经
+``SettingsDialog``：MuMu/ADB 路径、执行与清理、任务执行（执行次数 + 今日完成）、
+OCR 模型选择与下载、SMTP 邮件的分页设置；``_FieldBinding`` 一张表驱动控件的读写与收集，保存经
 ``config.update_settings()`` 单点读-改-写。
 ``ModelDownloadWorker``：后台下载 OCR 模型。
 
@@ -22,7 +22,6 @@ from PySide6.QtWidgets import (
     QFileDialog,
     QFrame,
     QHBoxLayout,
-    QLabel,
     QLineEdit,
     QListWidget,
     QStackedWidget,
@@ -72,7 +71,6 @@ from free_app.ui.common import (
     SCROLLBAR_QSS,
     SECTION_QSS,
     WIDE_BUTTON_MIN_WIDTH,
-    ExecutionCountComboBox,
     QMessageBox,
     SettingsComboBox,
     bool_combo,
@@ -90,7 +88,11 @@ from free_app.ui.common import (
     set_bool_combo,
     settings_form,
 )
-from free_app.ui.completion_panel import CompletionPanel
+from free_app.ui.completion_panel import (
+    COLUMN_COUNT_WIDTH,
+    COLUMN_RESET_WIDTH,
+    CompletionPanel,
+)
 from free_app.ui.ocr_panel import (  # noqa: F401  测试从本模块导入
     MODEL_ACTION_BUTTON_WIDTH,
     ModelDownloadWorker,
@@ -300,7 +302,7 @@ _EMAIL_FIELDS: tuple[_FieldBinding, ...] = (
 
 
 class SettingsDialog(BackgroundTaskOwner, QDialog):
-    """设置对话框：运行/重试/邮件分页；今日完成与 OCR 见各自面板。"""
+    """设置对话框：运行/任务执行/邮件分页；任务执行与 OCR 见各自面板。"""
 
     log_message = Signal(str)
 
@@ -331,7 +333,6 @@ class SettingsDialog(BackgroundTaskOwner, QDialog):
             spawn=self.spawn_background,
             tasks=lambda: self.tasks,
         )
-        self._task_execution_combos: dict[str, ExecutionCountComboBox] = {}
         self._discard_confirmed = False
         self._smtp_port_edited = False
         self._mumu_index_loaded: int | None = None
@@ -367,7 +368,7 @@ class SettingsDialog(BackgroundTaskOwner, QDialog):
         nav = QListWidget()
         nav.setObjectName("settingsNav")
         nav.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        nav.addItems(["运行设置", "执行次数", "今日完成", "OCR 模型", "邮件通知"])
+        nav.addItems(["运行设置", "任务执行", "OCR 模型", "邮件通知"])
         nav.setFrameShape(QFrame.Shape.NoFrame)
         nav.setSpacing(6)
         nav.setUniformItemSizes(True)
@@ -382,10 +383,8 @@ class SettingsDialog(BackgroundTaskOwner, QDialog):
         content_row.addWidget(stacked, 1)
 
         stacked.addWidget(self._build_run_page())
-        self._retry_page = self._build_retry_page()
-        stacked.addWidget(self._retry_page)
-        self._completion_page = self.completion_panel
-        stacked.addWidget(self._completion_page)
+        # 执行次数与今日完成合并为同一页（见 completion_panel）。
+        stacked.addWidget(self.completion_panel)
         stacked.addWidget(self.ocr_panel)
         stacked.addWidget(self._build_email_page())
 
@@ -542,42 +541,6 @@ class SettingsDialog(BackgroundTaskOwner, QDialog):
         mount_scrollable_page(page, scroll, content)
         return container
 
-    def _build_retry_page(self) -> QWidget:
-        container, page, scroll, content, content_layout = scrollable_page()
-        content_layout.addWidget(section_heading("执行次数"))
-
-        retry_card = QFrame()
-        retry_card.setObjectName("settingsOptionCard")
-        retry_card_layout = QVBoxLayout(retry_card)
-        retry_card_layout.setContentsMargins(22, 20, 22, 20)
-        retry_card_layout.setSpacing(10)
-        for task in self.tasks:
-            row = QFrame()
-            row.setObjectName("settingsRetryRow")
-            row_layout = QHBoxLayout(row)
-            row_layout.setContentsMargins(16, 12, 14, 12)
-            row_layout.setSpacing(10)
-
-            name_label = QLabel(task.name)
-            name_label.setObjectName("settingsRunLabel")
-            expanding(name_label, vertical="preferred")
-            row_layout.addWidget(name_label, 1)
-
-            id_label = QLabel(task.id)
-            id_label.setObjectName("settingsRetryId")
-            row_layout.addWidget(id_label)
-
-            execution_combo = ExecutionCountComboBox()
-            execution_combo.setFixedWidth(112)
-            row_layout.addWidget(execution_combo)
-            self._task_execution_combos[task.id] = execution_combo
-            retry_card_layout.addWidget(row)
-
-        content_layout.addWidget(retry_card)
-        content_layout.addStretch(1)
-        mount_scrollable_page(page, scroll, content)
-        return container
-
     def resizeEvent(self, event) -> None:
         super().resizeEvent(event)
         if hasattr(self, "_model_sections_layout"):
@@ -588,7 +551,7 @@ class SettingsDialog(BackgroundTaskOwner, QDialog):
 
         控件跨多次打开复用，因此每次都从当前设置重载全部控件并重新扫描
         模型状态，避免残留上次的编辑。任务也从磁盘重读，
-        让执行次数页跟随任务的增删与重命名。
+        让「任务执行」页跟随任务的增删与重命名。
         """
 
         self._reload_tasks()
@@ -599,20 +562,12 @@ class SettingsDialog(BackgroundTaskOwner, QDialog):
         self.completion_panel.refresh_rows()
 
     def _reload_tasks(self) -> None:
-        """重读任务目录并重建执行次数页与今日完成页的行。"""
+        """重读任务目录并重建「任务执行」页的任务行。"""
 
         tasks_directory = self.base_directory / "config" / "tasks"
         raw_tasks, _config_errors = load_task_directory(tasks_directory)
         self.tasks = order_tasks(raw_tasks, self.settings.get("task_order"))
-        self._task_execution_combos.clear()
-        new_page = self._build_retry_page()
-        current_index = self.stack.currentIndex()
-        self.stack.removeWidget(self._retry_page)
-        self._retry_page.deleteLater()
-        self.stack.insertWidget(1, new_page)
-        self._retry_page = new_page
         self.completion_panel.rebuild_rows()
-        self.stack.setCurrentIndex(current_index)
 
     def has_unsaved_changes(self) -> bool:
         return self._has_unsaved_changes()
@@ -652,9 +607,9 @@ class SettingsDialog(BackgroundTaskOwner, QDialog):
                 value = stored_execution_counts.get(
                     task.id, _DEFAULT_TASK_EXECUTION_COUNT
                 )
-                self._task_execution_combos[task.id].setValue(
-                    self._clamped_int(value, 1, 0, 10)
-                )
+                combo = self.completion_panel.execution_combos.get(task.id)
+                if combo is not None:
+                    combo.setValue(self._clamped_int(value, 1, 0, 10))
             self._refresh_mumu_instances()
         finally:
             self._loading_settings = False
@@ -692,7 +647,8 @@ class SettingsDialog(BackgroundTaskOwner, QDialog):
                 0,
                 10,
             )
-            if self._task_execution_combos[task.id].value() != expected:
+            combo = self.completion_panel.execution_combos.get(task.id)
+            if combo is not None and combo.value() != expected:
                 return True
         try:
             current_vmindex = int(self.mumu_vm_index_combo.currentData())
@@ -819,7 +775,7 @@ class SettingsDialog(BackgroundTaskOwner, QDialog):
         }
         collected["task_execution_counts"] = {
             task_id: combo.value()
-            for task_id, combo in self._task_execution_combos.items()
+            for task_id, combo in self.completion_panel.execution_combos.items()
         }
         collected["mumu_vm_index"] = int(
             0
@@ -1026,12 +982,31 @@ class SettingsDialog(BackgroundTaskOwner, QDialog):
             "            QLabel#settingsRetryId {\n"
             f"                color: {_t.TEXT_MUTED};\n"
             f"                font-size: {_t.FONT_SM}px;\n"
-            "                min-width: 100px;\n"
+            "            }\n"
+            # 表头与数据行用同宽的透明边框，内容盒才能逐列对齐。
+            "            QFrame#settingsRowHeader {\n"
+            "                background: transparent;\n"
+            "                border: 1px solid transparent;\n"
+            "            }\n"
+            "            QLabel#settingsColumnTitle {\n"
+            f"                color: {_t.TEXT_MUTED};\n"
+            f"                font-size: {_t.FONT_SM}px;\n"
+            f"                font-weight: {_t.WEIGHT_MEDIUM};\n"
             "            }\n"
             "            QLabel#settingsCompletionState {\n"
             f"                font-size: {_t.FONT_SM}px;\n"
             f"                font-weight: {_t.WEIGHT_MEDIUM};\n"
-            "                min-width: 150px;\n"
+            "            }\n"
+            # 任务执行行里的下拉框/按钮：全局 QComboBox 与 QPushButton 的
+            # 内边距与 min-width 会盖过 setFixedWidth，这里用 min/max 夹死，
+            # 保证表头与每一行列宽一致。
+            '            QComboBox[executionCount="true"] {\n'
+            f"                min-width: {COLUMN_COUNT_WIDTH - 48}px;\n"
+            f"                max-width: {COLUMN_COUNT_WIDTH - 48}px;\n"
+            "            }\n"
+            '            QPushButton[completionReset="true"] {\n'
+            f"                min-width: {COLUMN_RESET_WIDTH - 34}px;\n"
+            f"                max-width: {COLUMN_RESET_WIDTH - 34}px;\n"
             "            }\n"
             '            QLabel#settingsCompletionState[state="done"] {\n'
             f"                color: {_t.SUCCESS_TEXT_ALT};\n"
