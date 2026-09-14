@@ -9,7 +9,11 @@ from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 from free_app.core.models import BatchRunResult, RunResult, RunStatus
-from free_app.services.task_completions import load_completions, mark_completed
+from free_app.services.task_completions import (
+    load_completions,
+    mark_completed,
+    reset_completions,
+)
 from free_app.ui.main_window import MainWindow
 from free_app.ui.run_log import RunLogWriter
 from PySide6.QtCore import Qt
@@ -168,17 +172,15 @@ class WindowStartupTests(MainWindowTestCase):
             "实例 0  ·  1080×1920  ·  480 dpi",
         )
 
-    def test_completed_today_marker_follows_the_option(self) -> None:
+    def test_completed_today_marker_follows_the_completion_record(self) -> None:
+        # 该行为固定开启：有当日完成记录就标记，没有就退回「待执行」。
         first = self.make_window().tasks[0]
         mark_completed(
             self.base / "config" / "task_completions.json", first.id, datetime.now()
         )
         window = self.make_window()
-        self.assertEqual(window.task_states[first.id], "pending")
-        window.settings["respect_today_completion"] = True
-        window._apply_today_completion_states()
         self.assertEqual(window.task_states[first.id], "completed_today")
-        window.settings["respect_today_completion"] = False
+        reset_completions(window.completions_path)
         window._apply_today_completion_states()
         self.assertEqual(window.task_states[first.id], "pending")
 
@@ -264,9 +266,8 @@ class WindowRunTests(MainWindowTestCase):
             window._record_completion(RunResult(task.id, RunStatus.SUCCESS, 1, 1))
         self.assertTrue(any("完成记录写入失败" in line for line in window.run_log._pending))
 
-    def test_start_all_skips_tasks_completed_today_when_enabled(self) -> None:
+    def test_start_all_skips_tasks_completed_today(self) -> None:
         window = self.make_window()
-        window.settings["respect_today_completion"] = True
         done = window.tasks[0]
         mark_completed(window.completions_path, done.id, datetime.now())
         with patch.object(window, "_save_task_order"), patch.object(
@@ -278,7 +279,6 @@ class WindowRunTests(MainWindowTestCase):
 
     def test_start_all_warns_when_every_task_is_done_today(self) -> None:
         window = self.make_window()
-        window.settings["respect_today_completion"] = True
         for task in window.tasks:
             mark_completed(window.completions_path, task.id, datetime.now())
         with patch("free_app.ui.main_window.QMessageBox.warning") as warning, patch.object(

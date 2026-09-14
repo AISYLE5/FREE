@@ -30,21 +30,24 @@ from free_app.services.task_completions import (
     reset_completions,
 )
 from free_app.ui.common import (
+    HEADER_ACTION_MIN_WIDTH,
+    SETTINGS_LIST_ROW,
+    SETTINGS_LIST_SPACING,
+    SETTINGS_ROW_MARGINS,
+    SETTINGS_TABLE_HEADER,
     ElidedLabel,
     ExecutionCountComboBox,
     QMessageBox,
-    bool_combo,
+    card_body,
     confirm_dialog,
     danger_button,
     expanding,
-    mount_scrollable_page,
-    outline_button,
+    option_card,
+    secondary_button,
     refresh_style,
-    scrollable_page,
-    section_heading,
-    settings_form,
+    settings_page,
 )
-from free_app.ui.theme import BUTTON_SECONDARY, CONTROL_HEIGHT
+from free_app.ui.theme import BUTTON_SECONDARY
 
 OUTPUT_CLEAR_BUTTON_MIN_WIDTH = 118
 
@@ -77,47 +80,21 @@ class CompletionPanel(QWidget):
         self._build_ui()
 
     def _build_ui(self) -> None:
-        container, page, scroll, content, content_layout = scrollable_page()
-        # 副标题只放短文本：QLabel 不换行时其最小宽度等于整行文字宽度，
-        # 会把内容区撑得比视口宽而挤出横向滚动条。长说明一律用
-        # setWordWrap(True) 的标签（换行标签的最小宽度很小）。
-        content_layout.addWidget(
-            section_heading("任务执行", note=date.today().strftime("%Y-%m-%d"))
+        self.reset_all_completions_button = danger_button(
+            "重置全部完成时间", minimum_width=HEADER_ACTION_MIN_WIDTH
         )
-
-        # 顶部：是否让「执行全部」只跑今日未完成的任务。
-        # 用与其他布尔设置一致的「开/关」下拉框（见 _make_bool_combo），
-        # 不用复选框——设置页的布尔项统一走同一种控件。
-        option_card = QFrame()
-        option_card.setObjectName("settingsOptionCard")
-        option_layout = QVBoxLayout(option_card)
-        option_layout.setContentsMargins(20, 20, 20, 20)
-        option_layout.setSpacing(10)
-
-        option_form = settings_form(24)
-        self.respect_today_completion = bool_combo(self, "respect_today_completion")
-        # 标签用显式 QLabel：表单默认把标签贴在行顶，与 40px 高的下拉框
-        # 放在一起时看起来偏高，这里显式声明垂直居中。
-        option_label = QLabel("只执行今日未完成的项目")
-        option_label.setObjectName("settingsFormLabel")
-        option_label.setAlignment(
-            Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter
+        self.reset_all_completions_button.clicked.connect(self.reset_all)
+        container, page = settings_page(
+            "任务执行",
+            self.reset_all_completions_button,
+            note=date.today().strftime("%Y-%m-%d"),
         )
-        # 表单行高由同排 40px 高的下拉框决定；标签给足最小高度后，
-        # 文字才会与下拉框垂直居中，而不是贴在行顶。
-        option_label.setMinimumHeight(CONTROL_HEIGHT + 2)
-        expanding(option_label, vertical="preferred")
-        option_form.addRow(option_label, self.respect_today_completion)
-        option_layout.addLayout(option_form)
-        content_layout.addWidget(option_card)
 
         # 任务行：名称 / id / 上次完成时间 / 执行次数 / 重置，表头与行同序对齐。
         self.rows: dict[str, tuple[QLabel, QPushButton]] = {}
-        completion_card = QFrame()
-        completion_card.setObjectName("settingsOptionCard")
-        completion_layout = QVBoxLayout(completion_card)
-        completion_layout.setContentsMargins(20, 20, 20, 20)
-        completion_layout.setSpacing(10)
+        completion_card = option_card(None)
+        completion_layout = card_body(completion_card)
+        completion_layout.setSpacing(SETTINGS_LIST_SPACING)
         self.rows_layout = completion_layout
         self.empty_label = QLabel("任务目录中没有可执行任务。")
         self.empty_label.setObjectName("settingsSectionNote")
@@ -126,33 +103,17 @@ class CompletionPanel(QWidget):
         completion_layout.addWidget(self.build_header())
         for task in self._tasks():
             completion_layout.addWidget(self.build_row(task.id, task.name))
-        content_layout.addWidget(completion_card)
+        page.addWidget(completion_card)
 
-        # 说明文字与「重置全部完成时间」同一行：说明在左、按钮在右。
-        # 用自动换行的标签，长句在窄窗口里折行，不会把内容区撑出横向滚动条。
-        footer_row = QHBoxLayout()
-        footer_row.setSpacing(16)
+        # 说明文字单独成块：长句自动换行，不与按钮挤在同一行。
         execution_note = QLabel(
             "若执行次数为 3，如果第一次失败后将会重试该任务，直到成功，"
             "总尝试次数为 3。执行次数为 0 则不执行该任务。"
         )
         execution_note.setObjectName("settingsSectionNote")
         execution_note.setWordWrap(True)
-        execution_note.setAlignment(
-            Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter
-        )
-        footer_row.addWidget(execution_note, 1)
-
-        self.reset_all_completions_button = danger_button(
-            "重置全部完成时间", minimum_width=OUTPUT_CLEAR_BUTTON_MIN_WIDTH
-        )
-        self.reset_all_completions_button.clicked.connect(self.reset_all)
-        footer_row.addWidget(
-            self.reset_all_completions_button, 0, Qt.AlignmentFlag.AlignVCenter
-        )
-        content_layout.addLayout(footer_row)
-        content_layout.addStretch(1)
-        mount_scrollable_page(page, scroll, content)
+        page.addWidget(execution_note)
+        page.addStretch(1)
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -163,7 +124,7 @@ class CompletionPanel(QWidget):
         """任务行与表头共用的列几何，保证两者逐列对齐。"""
 
         layout = QHBoxLayout(row)
-        layout.setContentsMargins(14, 12, 14, 12)
+        layout.setContentsMargins(*SETTINGS_ROW_MARGINS)
         layout.setSpacing(ROW_COLUMN_SPACING)
         return layout
 
@@ -171,7 +132,7 @@ class CompletionPanel(QWidget):
         """列标题行：名称 / id / 上次完成时间 / 执行次数 / 重置。"""
 
         header = QFrame()
-        header.setObjectName("settingsRowHeader")
+        header.setObjectName(SETTINGS_TABLE_HEADER)
         layout = self._row_layout(header)
 
         name_title = QLabel("名称")
@@ -203,7 +164,7 @@ class CompletionPanel(QWidget):
 
     def build_row(self, task_id: str, task_name: str) -> QFrame:
         row = QFrame()
-        row.setObjectName("settingsRetryRow")
+        row.setObjectName(SETTINGS_LIST_ROW)
         row_layout = self._row_layout(row)
 
         # 名称与状态都可能很长：用省略号标签，固定列宽下不会被硬裁切，
@@ -231,7 +192,7 @@ class CompletionPanel(QWidget):
         row_layout.addWidget(execution_combo)
         self.execution_combos[task_id] = execution_combo
 
-        reset_button = outline_button("重置", object_name=BUTTON_SECONDARY)
+        reset_button = secondary_button("重置", object_name=BUTTON_SECONDARY)
         reset_button.setProperty("completionReset", True)
         reset_button.setFixedWidth(COLUMN_RESET_WIDTH)
         reset_button.clicked.connect(

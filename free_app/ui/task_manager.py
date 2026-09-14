@@ -83,7 +83,6 @@ from free_app.ui.common import (
     card_title,
     confirm_dialog,
     danger_button,
-    outline_button,
     page_title,
     primary_button,
     run_button,
@@ -734,7 +733,7 @@ class TaskManagerWidget(BackgroundTaskOwner, QWidget):
         self.delete_button.clicked.connect(self._delete_current)
         self.run_action_button = run_button("运行")
         self.run_action_button.clicked.connect(self._run_current)
-        self.cancel_button = outline_button("取消", object_name=BUTTON_NEUTRAL)
+        self.cancel_button = secondary_button("取消", object_name=BUTTON_NEUTRAL)
         self.cancel_button.clicked.connect(self._cancel_current_editor)
         for button in (
             self.add_button,

@@ -42,7 +42,7 @@ from free_app.ui.common import (
     SettingsComboBox,
     card_title,
     danger_button,
-    outline_button,
+    secondary_button,
 )
 from free_app.ui.theme import BUTTON_SECONDARY
 
@@ -120,9 +120,9 @@ class _ActionStepsField(QWidget):
         layout.setSpacing(8)
         layout.addStretch(1)
         # 保持原样：这两个按钮不设 objectName，样式来自通用按钮规则。
-        edit_button = outline_button("编辑", object_name=None)
+        edit_button = secondary_button("编辑", object_name=None)
         edit_button.clicked.connect(self._edit_steps)
-        clear_button = outline_button("清空", object_name=None)
+        clear_button = secondary_button("清空", object_name=None)
         clear_button.clicked.connect(self._clear_steps)
         layout.addWidget(edit_button)
         layout.addWidget(clear_button)
@@ -692,8 +692,8 @@ class ActionListEditorWidget(QWidget, _ActionListMixin):
         header = QHBoxLayout()
         header.setSpacing(8)
         title_label = card_title(title)
-        add_button = outline_button("添加步骤", object_name=BUTTON_SECONDARY)
-        edit_button = outline_button("编辑步骤", object_name=BUTTON_SECONDARY)
+        add_button = secondary_button("添加步骤", object_name=BUTTON_SECONDARY)
+        edit_button = secondary_button("编辑步骤", object_name=BUTTON_SECONDARY)
         remove_button = danger_button("删除步骤", minimum_width=None)
         add_button.clicked.connect(self._add_step)
         edit_button.clicked.connect(self._edit_step)

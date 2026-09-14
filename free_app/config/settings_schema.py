@@ -123,8 +123,9 @@ def _sanitize_settings(settings: dict[str, Any]) -> dict[str, Any]:
         "close_mumu_after_run": False,
         "close_mumu_app_after_run": False,
         "log_foreground_package": False,
-        # 「执行全部」是否只跑今日未完成的任务（完成记录见 task_completions.py）。
-        "respect_today_completion": False,
+        # 「执行全部」只跑今日未完成的任务（完成记录见 task_completions.py）。
+        # 该行为固定开启，不再暴露设置项。
+        "respect_today_completion": True,
     }
     for key, flag_default in bool_defaults.items():
         sanitized[key] = _native_bool(sanitized.get(key), flag_default)

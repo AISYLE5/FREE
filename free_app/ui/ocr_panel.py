@@ -33,27 +33,27 @@ from free_app.device.ocr.engine import OnnxOcrClient
 from free_app.device.ocr.models import (
     AUTO_SOURCE,
     DET_MODELS,
-    MODEL_SOURCES,
     PP_OCR_MODELS,
     REC_MODELS,
-    SOURCE_KEYS,
     DownloadCancelled,
     delete_model,
     download_model,
     installed_models,
 )
 from free_app.ui.common import (
-    OUTLINE_COMBO_WIDTH,
+    HEADER_ACTION_MIN_WIDTH,
+    SETTINGS_LIST_ROW,
+    SETTINGS_LIST_SPACING,
+    SETTINGS_PAGE_MARGINS,
+    SETTINGS_ROW_MARGINS,
     ElidedLabel,
     ModelRowCard,
     QMessageBox,
-    SettingsComboBox,
-    card_title,
+    card_body,
     confirm_dialog,
-    mount_scrollable_page,
-    outline_button,
-    scrollable_page,
-    section_heading,
+    option_card,
+    secondary_button,
+    settings_page,
 )
 from free_app.ui.theme import BUTTON_SECONDARY
 
@@ -62,8 +62,10 @@ from free_app.ui.theme import BUTTON_SECONDARY
 # 按钮文案会随状态变化（下载 → 下载中 57% → 删除），若让它按文字自适应，
 # 同一列里各行的按钮宽度就会互不相同；这里锁死宽度，保证整列对齐。
 # 宽度在样式表里用属性选择器锁死（QSS 的 min-width 会盖过 setFixedWidth）。
-MODEL_ACTION_BUTTON_WIDTH = 116
-MODEL_SIZE_LABEL_WIDTH = 72
+# 模型按钮比其它按钮窄一点：文案最长是「下载中 100%」，
+# 13px 下约 87px，配上 6px 内边距后 104px 仍能完整显示。
+MODEL_ACTION_BUTTON_WIDTH = 104
+MODEL_ACTION_PADDING = 6
 
 DEFAULT_DET_MODEL = "PP-OCRv6_small_det"
 DEFAULT_REC_MODEL = "PP-OCRv6_small_rec"
@@ -166,48 +168,46 @@ class OcrModelPanel(QWidget):
     # ==== 以下方法由拆分脚本追加 ====
 
     def _build_ui(self) -> None:
-        container, page, scroll, content, ocr_layout = scrollable_page()
-        ocr_header = QHBoxLayout()
-        ocr_header.setSpacing(4)
-        ocr_header.addWidget(section_heading("OCR 模型"))
-        ocr_header.addStretch(1)
-        source_label = QLabel("下载源")
-        # 用 settingsSectionSubtitle（12px 灰字、无背景）而不是
-        # settingsOcrFeedback——后者是给"会出现的状态提示"准备的浅底圆角块，
-        # 套在静态文字标签上会多出一个与页面底色不一致的背景块。
-        source_label.setObjectName("settingsSectionSubtitle")
-        self.download_source_combo = SettingsComboBox()
-        self.download_source_combo.addItem("自动", AUTO_SOURCE)
-        for key in SOURCE_KEYS:
-            self.download_source_combo.addItem(MODEL_SOURCES[key]["label"], key)
-        self.download_source_combo.setFixedWidth(OUTLINE_COMBO_WIDTH)
-        ocr_header.addWidget(source_label)
-        ocr_header.addWidget(self.download_source_combo)
         self.ocr_feedback_label = QLabel("")
         self.ocr_feedback_label.setObjectName("settingsOcrFeedback")
-        # 无消息时不占位、不绘制背景块：这个标签平时是空的，
-        # 若保持可见会在页头上留下一块与底色不一致的浅底方块。
+        # 无消息时不占位、不绘制背景块。
         self.ocr_feedback_label.setVisible(False)
-        ocr_header.addWidget(self.ocr_feedback_label)
-        self.test_ocr_button = outline_button("测试识别", object_name=BUTTON_SECONDARY)
-        self.test_ocr_button.clicked.connect(self.test_ocr)
-        self.refresh_ocr_button = outline_button("刷新", object_name=BUTTON_SECONDARY)
-        self.refresh_ocr_button.clicked.connect(self.refresh_model_status)
-        ocr_header.addWidget(self.test_ocr_button)
-        ocr_header.addWidget(self.refresh_ocr_button)
-        ocr_layout.addLayout(ocr_header)
 
+        self.test_ocr_button = secondary_button(
+            "测试识别",
+            object_name=BUTTON_SECONDARY,
+            minimum_width=HEADER_ACTION_MIN_WIDTH,
+        )
+        self.test_ocr_button.clicked.connect(self.test_ocr)
+        self.refresh_ocr_button = secondary_button(
+            "刷新",
+            object_name=BUTTON_SECONDARY,
+            minimum_width=HEADER_ACTION_MIN_WIDTH,
+        )
+        self.refresh_ocr_button.clicked.connect(self.refresh_model_status)
+
+        # 页头只放状态与操作按钮，与其它分页一致。
+        header_tail = QWidget()
+        header_row = QHBoxLayout(header_tail)
+        header_row.setContentsMargins(0, 0, 0, 0)
+        header_row.setSpacing(10)
+        header_row.addWidget(self.ocr_feedback_label, 0, Qt.AlignmentFlag.AlignVCenter)
+        header_row.addWidget(self.test_ocr_button, 0, Qt.AlignmentFlag.AlignVCenter)
+        header_row.addWidget(self.refresh_ocr_button, 0, Qt.AlignmentFlag.AlignVCenter)
+
+        container, page = settings_page("OCR 模型", header_tail)
+
+        # 下载源固定为「自动」：按镜像顺序尝试，不再暴露选择项。
         self._model_sections_layout = QGridLayout()
         self._model_sections_layout.setContentsMargins(0, 0, 0, 0)
-        self._model_sections_layout.setHorizontalSpacing(12)
+        self._model_sections_layout.setHorizontalSpacing(16)
         self._model_sections_layout.setVerticalSpacing(16)
         self._model_section_widgets = (
             self._build_model_section("det", "检测模型 · Det"),
             self._build_model_section("rec", "识别模型 · Rec"),
         )
-        ocr_layout.addLayout(self._model_sections_layout)
-        ocr_layout.addStretch(1)
-        mount_scrollable_page(page, scroll, content)
+        page.addLayout(self._model_sections_layout)
+        page.addStretch(1)
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -223,7 +223,10 @@ class OcrModelPanel(QWidget):
         return widest * 2 + self._model_sections_layout.horizontalSpacing()
 
     def relayout_model_sections(self) -> None:
-        stacked = self.width() < self._two_column_width()
+        # 用「扣掉页边距后的可用宽度」判定，而不是控件总宽：
+        # 否则刚好卡在临界值时两列会被挤出横向滚动条。
+        available = self.width() - SETTINGS_PAGE_MARGINS[0] - SETTINGS_PAGE_MARGINS[2]
+        stacked = available < self._two_column_width()
         if stacked == self._model_sections_stacked:
             return
         for widget in self._model_section_widgets:
@@ -248,14 +251,12 @@ class OcrModelPanel(QWidget):
             self.relayout_model_sections()
 
     def _build_model_section(self, kind: str, title: str) -> QFrame:
-        names = DET_MODELS if kind == "det" else REC_MODELS
-        section = QFrame()
-        layout = QVBoxLayout(section)
-        layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(10)
+        """一个模型分区：卡片标题 + 若干模型行，与其它分页的卡片外观一致。"""
 
-        title_label = card_title(title, object_name="settingsGroupTitle")
-        layout.addWidget(title_label)
+        names = DET_MODELS if kind == "det" else REC_MODELS
+        section = option_card(title)
+        layout = card_body(section)
+        layout.setSpacing(SETTINGS_LIST_SPACING)
 
         group = QButtonGroup(self)
         group.setExclusive(True)
@@ -267,12 +268,12 @@ class OcrModelPanel(QWidget):
     def _build_model_row(self, name: str, group: QButtonGroup) -> QFrame:
         info = PP_OCR_MODELS[name]
         card = ModelRowCard(name)
-        card.setObjectName("settingsModelRow")
+        card.setObjectName(SETTINGS_LIST_ROW)
         card.clicked.connect(self.select_model_card)
         self.model_cards[name] = card
         row = QHBoxLayout(card)
-        row.setContentsMargins(20, 16, 20, 16)
-        row.setSpacing(10)
+        row.setContentsMargins(*SETTINGS_ROW_MARGINS)
+        row.setSpacing(12)
 
         radio = QRadioButton()
         radio.setObjectName("settingsModelRadio")
@@ -281,9 +282,13 @@ class OcrModelPanel(QWidget):
         row.addWidget(radio)
 
         name_label = ElidedLabel(info.name)
-        name_label.setObjectName("settingsRunLabel")
+        # 模型名用单独的对象名：这一行只有「名字 + 大小 + 按钮」，
+        # 名字可以比设置页其它正文大一号，读起来更清楚。
+        name_label.setObjectName("settingsModelName")
+        # Ignored：模型名不参与行最小宽度计算，否则两列并排会挤出横向滚动条；
+        # 名字过长时由 ElidedLabel 自己画省略号。
         name_label.setSizePolicy(
-            QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred
+            QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred
         )
         row.addWidget(name_label, 1)
 
@@ -297,7 +302,7 @@ class OcrModelPanel(QWidget):
 
         # 模型卡上的"下载/取消"按钮：沿用既有 objectName 的次要按钮。
         # 宽度锁死，避免文案在"下载 / 下载中 57% / 删除"之间切换时各行宽度不一。
-        action_button = outline_button("下载", object_name=BUTTON_SECONDARY)
+        action_button = secondary_button("下载", object_name=BUTTON_SECONDARY)
         action_button.setProperty("modelAction", True)
         action_button.setFixedWidth(MODEL_ACTION_BUTTON_WIDTH)
         # 独立使用本面板时（没有对话框样式表）靠这个锁定；
@@ -433,8 +438,7 @@ class OcrModelPanel(QWidget):
         self.model_action[name].setText("下载中…")
 
         thread = QThread(self)
-        source = str(self.download_source_combo.currentData() or AUTO_SOURCE)
-        worker = ModelDownloadWorker(name, self._model_root, source)
+        worker = ModelDownloadWorker(name, self._model_root, AUTO_SOURCE)
         worker.moveToThread(thread)
         self.download_threads[name] = thread
         self.download_workers[name] = worker
@@ -631,11 +635,6 @@ class OcrModelPanel(QWidget):
 
         if hasattr(self, "_model_sections_layout"):
             self.relayout_model_sections()
-
-    def restyle(self) -> None:
-        """重新套用按钮样式（下载状态变化后刷新 downloaded 属性）。"""
-
-        self._apply_style()
 
     def shutdown_downloads(self) -> None:
         """退出前取消并等待所有下载线程。"""

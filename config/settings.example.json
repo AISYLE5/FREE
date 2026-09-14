@@ -52,5 +52,5 @@
   },
   "ocr_download_source": "auto",
   "log_foreground_package": false,
-  "respect_today_completion": false
+  "respect_today_completion": true
 }

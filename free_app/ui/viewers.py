@@ -41,7 +41,7 @@ from free_app.ui.common import (
     QMessageBox,
     SettingsComboBox,
     card_title,
-    outline_button,
+    secondary_button,
     stop_button,
 )
 from free_app.ui.theme import BUTTON_SECONDARY
@@ -261,7 +261,7 @@ class UiTreeDumpWidget(QWidget):
         self._search_timer.setSingleShot(True)
         self._search_timer.setInterval(200)
         self._search_timer.timeout.connect(self._apply_filter)
-        self.try_click_button = outline_button("尝试点击", object_name=BUTTON_SECONDARY)
+        self.try_click_button = secondary_button("尝试点击", object_name=BUTTON_SECONDARY)
         self.try_click_button.clicked.connect(self._try_click)
         self.try_click_button.setEnabled(False)
         search_row.addWidget(self.try_click_button)
@@ -269,7 +269,7 @@ class UiTreeDumpWidget(QWidget):
         self.insert_mode_combo.addItem("ID", "resource_id")
         self.insert_mode_combo.addItem("文本", "text")
         search_row.addWidget(self.insert_mode_combo)
-        self.insert_button = outline_button(
+        self.insert_button = secondary_button(
             "插入点击动作", object_name=BUTTON_SECONDARY
         )
         self.insert_button.clicked.connect(self._insert_click)

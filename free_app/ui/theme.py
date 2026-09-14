@@ -10,7 +10,7 @@
 - ``ui_common.py``：把 token 组装成 QSS 片段与控件工厂。
 - ``ui_*.py`` 各页面：只写自己的例外规则，取值同样取自 token。
 
-命名约定：``角色_状态``，例如 ``SURFACE_HOVER``、``BORDER_STRONG``。
+命名约定：``角色_状态``，例如 ``BRAND_WASH_HOVER``、``BORDER_STRONG``。
 """
 
 from __future__ import annotations
@@ -18,7 +18,7 @@ from __future__ import annotations
 # ============================================================ 颜色 · 基础
 
 # 品牌绿：从"深按"到"浅底"一条色阶，界面的强调色全部取自这里。
-BRAND_DEEP = "#095b54"  # 按下最深
+BRAND_DEEP = "#095b54"  # 按下最深（渐变终点）
 BRAND_DARK = "#0e6e64"  # 悬停加深
 BRAND = "#137f73"  # 主色：选中实心 / 边框强调 / 渐变终点
 BRAND_LIGHT = "#1a9385"  # 渐变起点
@@ -88,7 +88,6 @@ SURFACE_PAGE_ALT = "#f2f6f4"  # 对话框底（与上一档同族）
 SURFACE_SECTION = "#e8f0ed"  # 导航面板等分区底
 SURFACE_CARD = "#ffffff"  # 卡片 / 输入框 / 内容区底
 SURFACE_SUBTLE = "#f7faf9"  # 卡片内浅底（已归并 4 个近似值）
-SURFACE_HOVER = "#edf7f4"  # 悬停底（= BRAND_WASH_HOVER）
 SURFACE_DISABLED = "#e9eeec"
 
 # 边框三级
@@ -96,10 +95,6 @@ BORDER = "#cbdcd6"  # 标准边框
 BORDER_SOFT = "#d1e0db"  # 分隔线 / 弱边框
 BORDER_FAINT = "#dce5e2"  # 极弱边框（禁用态）
 BORDER_STRONG = "#b9d3ca"  # 弹层/滚动条边框
-
-# 其它
-OVERLAY_DIM = "#8a9695"  # 中性灰（未执行态）
-SHADOW = "#7f9a94"  # 浮层投影色（与页面底色同族，偏冷灰绿）
 
 # ============================================================ 圆角 / 字号
 
@@ -121,6 +116,19 @@ WEIGHT_MEDIUM = 600
 WEIGHT_SEMIBOLD = 700
 WEIGHT_BOLD = 750
 
+# ---------------------------------------------------------- 设置页排版
+# 设置页单独一套字号/字重台阶。原来的 FONT_XS..FONT_LG（11/12/13/14）相邻
+# 两档只差 1px，层级读不出来；这里拉开到 12/13/14/17 四档，并用 400/500/600
+# 三级字重（原来最低就是 600，导致整页都是粗体、没有主次）。
+SETTINGS_FONT_TITLE = 17  # 分页标题（「运行设置」「OCR 模型」）
+SETTINGS_FONT_HEADING = 14  # 卡片标题 / 模型名等强调行
+SETTINGS_FONT_BODY = 13  # 正文：表单标签、输入框、下拉框、按钮
+SETTINGS_FONT_META = 12  # 次要信息：表头、说明、id、文件大小
+
+WEIGHT_UI_REGULAR = 400  # 正文与表单标签
+WEIGHT_UI_MEDIUM = 500  # 按钮、可点条目、强调正文
+WEIGHT_UI_STRONG = 600  # 标题
+
 # ============================================================ 间距 / 尺寸
 
 # 内边距台阶
@@ -133,14 +141,10 @@ PAD_LG = 20
 GAP_SM = 6
 GAP_MD = 10
 GAP_LG = 14
-GAP_XL = 18
 
 # 控件高度（统一后只保留两档：常规控件与紧凑控件）
 CONTROL_HEIGHT = 40
 CONTROL_HEIGHT_COMPACT = 32
-
-# 最低可点面积
-TOUCH_MIN = 40
 
 # ============================================================ 渐变
 

@@ -84,7 +84,7 @@ flowchart TD
 | 模块 | 职责 |
 | --- | --- |
 | `theme.py` / `theme_qss.py` | 设计令牌与全部 QSS |
-| `layout.py` | 按钮工厂、分页标题、表单与卡片骨架、滚动页面 |
+| `layout.py` | 按钮工厂、页头、卡片与设置行骨架（`settings_page` / `option_card` / `settings_row`）、滚动页面 |
 | `widgets.py` / `message_box.py` | 共享控件、中文消息框 |
 | `common.py` | 上述基础设施的对外入口 |
 | `background_task.py` / `run_log.py` | 后台任务派发、运行日志缓冲与落盘 |

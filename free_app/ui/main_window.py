@@ -12,24 +12,19 @@
 
 from __future__ import annotations
 
-import sys
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
 from typing import Any, cast
 
 from PySide6.QtCore import Qt, QThread, QTimer, Slot
-from PySide6.QtGui import (
-    QCloseEvent,
-    QFont,
-)
+from PySide6.QtGui import QCloseEvent
 from PySide6.QtWidgets import (
     QApplication,
     QMainWindow,
     QStackedWidget,
     QStatusBar,
-    QWidget,
 )
 
 import free_app.ui.theme as _t
@@ -386,15 +381,6 @@ class MainWindow(QMainWindow):
 
         """
 
-        if not bool(self.settings.get("respect_today_completion", False)):
-            for task_id, state in list(self.task_states.items()):
-                if state == "completed_today":
-                    self.task_states[task_id] = "pending"
-
-                    self._update_task_item(task_id)
-
-            return
-
         done_ids = completed_task_ids(
             load_completions(self.completions_path),
             [task.id for task in self.tasks],
@@ -552,10 +538,6 @@ class MainWindow(QMainWindow):
     def _append_log(self, message: str) -> None:
 
         self.run_log.append(message)
-
-    def _flush_log_queue(self) -> None:
-
-        self.run_log.flush()
 
     # ------------------------------------------------------------ 任务执行
 
@@ -751,17 +733,11 @@ class MainWindow(QMainWindow):
 
             return
 
-        # 「只执行今日未完成」：勾选后把当天已完成的任务排除在本次批量之外。
+        # 「只执行今日未完成」固定生效：把当天已完成的任务排除在本次批量之外。
         # 单任务「执行」不做此过滤——那是用户显式的手动覆盖。
-        respect_today = bool(self.settings.get("respect_today_completion", False))
-
-        done_today_ids = (
-            completed_task_ids(
-                load_completions(self.completions_path),
-                [task.id for task in all_tasks],
-            )
-            if respect_today
-            else []
+        done_today_ids = completed_task_ids(
+            load_completions(self.completions_path),
+            [task.id for task in all_tasks],
         )
 
         tasks = batch_tasks_to_run(
@@ -1006,15 +982,7 @@ class MainWindow(QMainWindow):
 
         text = f"实例 {vmindex}  ·  {SCREEN_WIDTH}×{SCREEN_HEIGHT}  ·  {SCREEN_DENSITY} dpi"
 
-        main_page = self.__dict__.get("_main_page")
-
-        if main_page is not None:
-            main_page.set_subtitle(text)
-
-        else:
-            # 兼容只在窗口上挂 ``subtitle_label`` 的轻量替身。
-
-            self.subtitle_label.setText(text)
+        self._main_page.set_subtitle(text)
 
     def _effective_screenshots_enabled(self) -> bool:
 
@@ -1025,11 +993,6 @@ class MainWindow(QMainWindow):
     def _set_execution_controls(self, state: str) -> None:
 
         self._main_page.set_execution_controls(state, self.run_mode)
-
-    @staticmethod
-    def _refresh_style(widget: QWidget) -> None:
-
-        refresh_style(widget)
 
     # ------------------------------------------------------------ 设置页面
 

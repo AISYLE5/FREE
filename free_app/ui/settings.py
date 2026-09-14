@@ -54,7 +54,6 @@ from free_app.device.mumu import (
     mumu_cli_path,
 )
 from free_app.device.ocr.models import (
-    AUTO_SOURCE,
     installed_models,
     model_root,
 )
@@ -64,29 +63,30 @@ from free_app.ui.background_task import BackgroundTaskOwner
 from free_app.ui.common import (
     CARD_TITLE_QSS,
     COMMON_CONTROLS_QSS,
+    HEADER_ACTION_MIN_WIDTH,
     LIST_QSS,
     MESSAGE_BOX_QSS,
     OCR_FEEDBACK_QSS,
     PAGE_BASE_QSS,
+    ROW_ACTION_MIN_WIDTH,
     SCROLLBAR_QSS,
     SECTION_QSS,
-    WIDE_BUTTON_MIN_WIDTH,
+    SETTINGS_ROWS_QSS,
+    SETTINGS_TYPO_QSS,
     QMessageBox,
     SettingsComboBox,
     bool_combo,
     confirm_dialog,
     danger_button,
     dialog_action_row,
-    expanding,
-    int_field,
-    mount_scrollable_page,
+    int_row,
     option_card,
-    outline_button,
+    secondary_button,
     page_header,
-    scrollable_page,
-    section_heading,
     set_bool_combo,
-    settings_form,
+    settings_page,
+    settings_row,
+    settings_rows,
 )
 from free_app.ui.completion_panel import (
     COLUMN_COUNT_WIDTH,
@@ -95,6 +95,7 @@ from free_app.ui.completion_panel import (
 )
 from free_app.ui.ocr_panel import (  # noqa: F401  测试从本模块导入
     MODEL_ACTION_BUTTON_WIDTH,
+    MODEL_ACTION_PADDING,
     ModelDownloadWorker,
     OcrModelPanel,
 )
@@ -220,22 +221,6 @@ _TOP_LEVEL_FIELDS: tuple[_FieldBinding, ...] = (
         lambda d: d.mumu_directory_edit.text().strip(),
         lambda s: str(s.get("mumu_directory", "") or ""),
         lambda d, v: d.mumu_directory_edit.setText(str(v)),
-    ),
-    _FieldBinding(
-        "ocr_download_source",
-        lambda d: d.ocr_panel.download_source_combo.currentData(),
-        lambda s: str(s.get("ocr_download_source", AUTO_SOURCE)),
-        lambda d, v: d.ocr_panel.download_source_combo.setCurrentIndex(
-            max(0, d.ocr_panel.download_source_combo.findData(v))
-        ),
-    ),
-    _FieldBinding(
-        "respect_today_completion",
-        lambda d: d.completion_panel.respect_today_completion.currentData(),
-        lambda s: bool(s.get("respect_today_completion", False)),
-        lambda d, v: set_bool_combo(
-            d.completion_panel.respect_today_completion, bool(v)
-        ),
     ),
 )
 
@@ -401,89 +386,68 @@ class SettingsDialog(BackgroundTaskOwner, QDialog):
         self.ocr_panel.relayout()
 
     def _build_email_page(self) -> QWidget:
-        container = QFrame()
-        container.setObjectName("settingsTabPage")
-        page = QVBoxLayout(container)
-        page.setContentsMargins(20, 20, 20, 20)
-        page.setSpacing(18)
-
-        # 在文字之外预留余量，避免标签在缩放显示
-        # 分辨率下被裁切（完全贴合文字的按钮按下时
-        # 若最后一两个字被截断会显得变形）。
-        self.test_button = outline_button(
+        # 页头右侧放「发送测试邮件」，与运行页、OCR 页的页头操作位置一致。
+        self.test_button = secondary_button(
             "发送测试邮件",
             object_name=BUTTON_SECONDARY,
-            minimum_width=WIDE_BUTTON_MIN_WIDTH,
+            minimum_width=HEADER_ACTION_MIN_WIDTH,
         )
         self.test_button.clicked.connect(self._send_test_email)
+        container, page = settings_page("邮件通知", self.test_button)
 
-        heading_row = QHBoxLayout()
-        heading_row.addWidget(section_heading("邮件通知"))
-        heading_row.addStretch(1)
-        heading_row.addWidget(self.test_button)
-        page.addLayout(heading_row)
-
-        form = settings_form(20)
         self.smtp_host = QLineEdit()
-        form.addRow("SMTP 服务器", self.smtp_host)
-
-        int_field(self, form, "smtp_port", "端口", 1, 65535)
+        int_row(self, "smtp_port", "端口", 1, 65535)
         self.smtp_port.textEdited.connect(
             lambda: setattr(self, "_smtp_port_edited", True)
         )
         self.smtp_security = SettingsComboBox()
         self.smtp_security.addItem("SSL", "ssl")
         self.smtp_security.addItem("STARTTLS", "starttls")
-        # 表单里的下拉框统一「横向吃满、纵向按 QSS 高度」。
-        expanding(self.smtp_security)
         self.smtp_security.currentIndexChanged.connect(self._sync_security_port)
-        form.addRow("安全方式", self.smtp_security)
 
         self.smtp_username = QLineEdit()
-        form.addRow("邮箱地址", self.smtp_username)
-
         self.smtp_password = QLineEdit()
         self.smtp_password.setEchoMode(QLineEdit.EchoMode.Password)
-        form.addRow("SMTP 授权码", self.smtp_password)
-
         self.recipients = QLineEdit()
-        form.addRow("收件地址", self.recipients)
-
         self.subject_prefix = QLineEdit()
-        form.addRow("邮件主题", self.subject_prefix)
+        int_row(self, "smtp_timeout_seconds", "发送超时", 1, 120)
 
-        int_field(self, form, "smtp_timeout_seconds", "发送超时", 1, 120)
-        page.addWidget(option_card(None, form))
+        page.addWidget(
+            option_card(
+                None,
+                settings_rows(
+                    settings_row("服务器地址", self.smtp_host),
+                    settings_row("端口", self.smtp_port),
+                    settings_row("安全方式", self.smtp_security),
+                    settings_row("邮箱地址", self.smtp_username),
+                    settings_row("SMTP 授权码", self.smtp_password),
+                    settings_row("收件地址", self.recipients),
+                    settings_row("邮件主题", self.subject_prefix),
+                    settings_row("发送超时", self.smtp_timeout_seconds),
+                ),
+            )
+        )
         page.addStretch(1)
         return container
 
     def _build_run_page(self) -> QWidget:
-        container, page, scroll, content, content_layout = scrollable_page()
-        content_layout.addWidget(section_heading("运行设置"))
+        container, page = settings_page("运行设置")
 
-        runtime_form = settings_form(24)
         self.auto_start_mumu = bool_combo(self, "auto_start_mumu")
-        runtime_form.addRow("任务开始时启动实例", self.auto_start_mumu)
         self.close_mumu_after_run = bool_combo(self, "close_mumu_after_run")
-        runtime_form.addRow("任务结束后关闭实例", self.close_mumu_after_run)
         self.close_mumu_app_after_run = bool_combo(self, "close_mumu_app_after_run")
-        runtime_form.addRow("任务结束后退出程序", self.close_mumu_app_after_run)
         self.email_enabled = bool_combo(self, "email_enabled")
-        runtime_form.addRow("任务结束后发送通知", self.email_enabled)
 
-        int_field(
+        int_row(
             self,
-            runtime_form,
             "max_log_files_edit",
             "日志最大保存数",
             -1,
             1000,
             "-1 无限制 ; 0 不保存",
         )
-
-        int_field(
+        int_row(
             self,
-            runtime_form,
             "max_screenshot_files_edit",
             "截图最大保存数",
             -1,
@@ -492,35 +456,25 @@ class SettingsDialog(BackgroundTaskOwner, QDialog):
         )
 
         self.mumu_directory_edit = QLineEdit()
-        mumu_folder_row = QHBoxLayout()
-        mumu_folder_row.setSpacing(8)
-        mumu_folder_row.addWidget(self.mumu_directory_edit, 1)
-        self.mumu_browse_button = outline_button("浏览", object_name=BUTTON_SECONDARY)
+        self.mumu_browse_button = secondary_button(
+            "浏览",
+            object_name=BUTTON_SECONDARY,
+            minimum_width=ROW_ACTION_MIN_WIDTH,
+        )
         self.mumu_browse_button.clicked.connect(self._browse_mumu_directory)
-        mumu_folder_row.addWidget(self.mumu_browse_button)
-        runtime_form.addRow("模拟器文件夹", mumu_folder_row)
 
-        instance_row = QHBoxLayout()
-        instance_row.setSpacing(8)
         self.mumu_vm_index_combo = SettingsComboBox()
-        self.mumu_vm_index_combo.setMinimumWidth(180)
-        instance_row.addWidget(self.mumu_vm_index_combo, 1)
-        self.mumu_refresh_button = outline_button(
-            "刷新实例", object_name=BUTTON_SECONDARY
+        self.mumu_refresh_button = secondary_button(
+            "刷新",
+            object_name=BUTTON_SECONDARY,
+            minimum_width=ROW_ACTION_MIN_WIDTH,
         )
         self.mumu_refresh_button.clicked.connect(self._refresh_mumu_instances)
-        instance_row.addWidget(self.mumu_refresh_button)
-        runtime_form.addRow("模拟器实例编号", instance_row)
 
         self.cleanup_mode_combo = SettingsComboBox()
         self.cleanup_mode_combo.addItem("删除至回收站", "recycle")
         self.cleanup_mode_combo.addItem("永久删除", "permanent")
-        # 表单里的下拉框统一「横向吃满、纵向按 QSS 高度」。
-        expanding(self.cleanup_mode_combo)
-        runtime_form.addRow("删除方式", self.cleanup_mode_combo)
 
-        cleanup_row = QHBoxLayout()
-        cleanup_row.setSpacing(8)
         self.clear_logs_button = danger_button(
             "清理全部日志", minimum_width=OUTPUT_CLEAR_BUTTON_MIN_WIDTH
         )
@@ -531,14 +485,39 @@ class SettingsDialog(BackgroundTaskOwner, QDialog):
         self.clear_screenshots_button.clicked.connect(
             lambda: self._clear_output_files("screenshots")
         )
-        cleanup_row.addStretch(1)
-        cleanup_row.addWidget(self.clear_logs_button)
-        cleanup_row.addWidget(self.clear_screenshots_button)
-        runtime_form.addRow("清理文件", cleanup_row)
-        settings_card = option_card(None, runtime_form)
-        content_layout.addWidget(settings_card)
-        content_layout.addStretch(1)
-        mount_scrollable_page(page, scroll, content)
+
+        # 运行设置是一张卡片：所有输入框、下拉框等长，按钮跟在控件右侧。
+        page.addWidget(
+            option_card(
+                None,
+                settings_rows(
+                    settings_row("任务开始时启动实例", self.auto_start_mumu),
+                    settings_row("任务结束后关闭实例", self.close_mumu_after_run),
+                    settings_row("任务结束后退出程序", self.close_mumu_app_after_run),
+                    settings_row("任务结束后发送通知", self.email_enabled),
+                    settings_row("日志最大保存数", self.max_log_files_edit),
+                    settings_row("截图最大保存数", self.max_screenshot_files_edit),
+                    settings_row(
+                        "模拟器文件夹",
+                        self.mumu_directory_edit,
+                        self.mumu_browse_button,
+                    ),
+                    settings_row(
+                        "模拟器实例编号",
+                        self.mumu_vm_index_combo,
+                        self.mumu_refresh_button,
+                    ),
+                    settings_row("删除方式", self.cleanup_mode_combo),
+                    settings_row(
+                        "清理文件",
+                        None,
+                        self.clear_logs_button,
+                        self.clear_screenshots_button,
+                    ),
+                ),
+            )
+        )
+        page.addStretch(1)
         return container
 
     def resizeEvent(self, event) -> None:
@@ -909,7 +888,6 @@ class SettingsDialog(BackgroundTaskOwner, QDialog):
             f"                border-radius: {_t.RADIUS_MD}px;\n"
             f"                padding: 0 {_t.GAP_MD}px;\n"
             f"                color: {_t.TEXT_LABEL};\n"
-            f"                font-weight: {_t.WEIGHT_MEDIUM};\n"
             "            }\n"
             "            QListWidget#settingsNav::item:hover {\n"
             f"                background: {_t.BRAND_WASH_PRESSED};\n"
@@ -918,7 +896,6 @@ class SettingsDialog(BackgroundTaskOwner, QDialog):
             "            QListWidget#settingsNav::item:selected {\n"
             f"                background: {_t.BRAND_WASH};\n"
             f"                color: {_t.BRAND_TEXT};\n"
-            f"                font-weight: {_t.WEIGHT_SEMIBOLD};\n"
             "                outline: none;\n"
             "            }\n"
             "            QStackedWidget#settingsStack {\n"
@@ -934,7 +911,7 @@ class SettingsDialog(BackgroundTaskOwner, QDialog):
             "            }\n"
             "            QFrame#settingsOptionCard {\n"
             f"                background: {_t.SURFACE_CARD};\n"
-            f"                border: 1px solid {_t.BORDER};\n"
+            f"                border: 1px solid {_t.BORDER_SOFT};\n"
             f"                border-radius: {_t.RADIUS_LG}px;\n"
             "            }\n"
             # 模型行的按钮与大小列宽度固定：按钮文案会在
@@ -942,46 +919,31 @@ class SettingsDialog(BackgroundTaskOwner, QDialog):
             # 同一列各行的按钮就会对不齐。QSS 的 min-width 优先于
             # setFixedWidth，所以这里直接用 min/max 夹死。
             '            QPushButton[modelAction="true"] {\n'
-            # 内容盒 = 目标宽度 - 左右内边距(16x2) - 边框(1x2)。
-            f"                min-width: {MODEL_ACTION_BUTTON_WIDTH - 34}px;\n"
-            f"                max-width: {MODEL_ACTION_BUTTON_WIDTH - 34}px;\n"
+            # 按钮比其它次要按钮窄一点；内容盒 = 目标宽度 - 左右内边距 - 边框(1x2)。
+            f"                min-width: {MODEL_ACTION_BUTTON_WIDTH - MODEL_ACTION_PADDING * 2 - 2}px;\n"
+            f"                max-width: {MODEL_ACTION_BUTTON_WIDTH - MODEL_ACTION_PADDING * 2 - 2}px;\n"
+            f"                padding: 0 {MODEL_ACTION_PADDING}px;\n"
             "            }\n"
             '            QLabel[modelSize="true"] {\n'
             "                min-width: 62px;\n"
             "                max-width: 62px;\n"
             "            }\n"
-            "            QFrame#settingsModelRow {\n"
-            f"                background: {_t.SURFACE_CARD};\n"
-            f"                border: 1px solid {_t.BORDER};\n"
-            f"                border-radius: {_t.RADIUS_MD}px;\n"
-            "            }\n"
-            "            QFrame#settingsModelRow:hover {\n"
-            f"                background: {_t.SURFACE_SUBTLE};\n"
-            f"                border-color: {_t.BRAND_LINE_HOVER};\n"
-            "            }\n"
-            "            QFrame#settingsRetryRow {\n"
-            f"                background: {_t.SURFACE_SUBTLE};\n"
-            f"                border: 1px solid {_t.BORDER_SOFT};\n"
-            f"                border-radius: {_t.RADIUS_MD}px;\n"
-            "            }\n"
-            "            QFrame#settingsRetryRow:hover {\n"
-            f"                background: {_t.BRAND_WASH_HOVER};\n"
-            f"                border-color: {_t.BRAND_LINE_SOFT};\n"
-            "            }\n"
+            # 行样式（settingsListRow / settingsTableHeader）见公共 SETTINGS_ROWS_QSS。
             "            QScrollArea#settingsScroll {\n"
             "                background: transparent;\n"
             "                border: none;\n"
             "            }\n"
             + SECTION_QSS
             + CARD_TITLE_QSS
+            # 字号与字重统一由 SETTINGS_TYPO_QSS 提供，这里只留颜色。
             + "            QLabel#settingsRunLabel {\n"
             f"                color: {_t.TEXT};\n"
-            f"                font-size: {_t.FONT_MD}px;\n"
-            f"                font-weight: {_t.WEIGHT_MEDIUM};\n"
+            "            }\n"
+            "            QLabel#settingsModelName {\n"
+            f"                color: {_t.TEXT};\n"
             "            }\n"
             "            QLabel#settingsRetryId {\n"
             f"                color: {_t.TEXT_MUTED};\n"
-            f"                font-size: {_t.FONT_SM}px;\n"
             "            }\n"
             # 表头与数据行用同宽的透明边框，内容盒才能逐列对齐。
             "            QFrame#settingsRowHeader {\n"
@@ -990,13 +952,8 @@ class SettingsDialog(BackgroundTaskOwner, QDialog):
             "            }\n"
             "            QLabel#settingsColumnTitle {\n"
             f"                color: {_t.TEXT_MUTED};\n"
-            f"                font-size: {_t.FONT_SM}px;\n"
-            f"                font-weight: {_t.WEIGHT_MEDIUM};\n"
             "            }\n"
-            "            QLabel#settingsCompletionState {\n"
-            f"                font-size: {_t.FONT_SM}px;\n"
-            f"                font-weight: {_t.WEIGHT_MEDIUM};\n"
-            "            }\n"
+
             # 任务执行行里的下拉框/按钮：全局 QComboBox 与 QPushButton 的
             # 内边距与 min-width 会盖过 setFixedWidth，这里用 min/max 夹死，
             # 保证表头与每一行列宽一致。
@@ -1019,14 +976,12 @@ class SettingsDialog(BackgroundTaskOwner, QDialog):
             "            }\n"
             "            QFormLayout QLabel {\n"
             f"                color: {_t.TEXT_LABEL};\n"
-            f"                font-size: {_t.FONT_MD}px;\n"
             "            }\n"
             "            QFrame#settingsFooter {\n"
             f"                border-top: 1px solid {_t.BORDER};\n"
             "            }\n"
             "            QRadioButton#settingsModelRadio {\n"
             f"                color: {_t.TEXT_BUTTON};\n"
-            f"                font-size: {_t.FONT_MD}px;\n"
             f"                spacing: {_t.GAP_SM}px;\n"
             "            }\n"
             "            QRadioButton#settingsModelRadio::indicator {\n"
@@ -1044,8 +999,10 @@ class SettingsDialog(BackgroundTaskOwner, QDialog):
             f"                border-radius: {_t.RADIUS_MD}px;\n"
             f"                background: {_t.BRAND};\n"
             "            }\n"
+            + SETTINGS_ROWS_QSS
+            + SETTINGS_TYPO_QSS
             + OCR_FEEDBACK_QSS
-            + f"            QLabel#settingsModelSize {{ color: {_t.TEXT_MUTED}; font-size: {_t.FONT_SM}px; min-width: 62px; }}\n"
+            + f"            QLabel#settingsModelSize {{ color: {_t.TEXT_MUTED}; min-width: 62px; }}\n"
             + MESSAGE_BOX_QSS
             + SCROLLBAR_QSS
             + COMMON_CONTROLS_QSS
