@@ -805,6 +805,13 @@ class SettingsDialog(BackgroundTaskOwner, QDialog):
     def _send_test_email(self) -> None:
         settings = self.settings.copy()
         settings.update(self._collect_settings())
+        # 测试邮件的目的是验证 SMTP 通道本身，不受「任务结束后发送通知」
+        # 开关与状态过滤影响——否则用户关着总开关时点测试，只会得到
+        # 「邮件配置不完整」这种误导性的结论。
+        email = dict(settings.get("email_notification") or {})
+        email["enabled"] = True
+        email["notify_on"] = ["success", "failed", "stopped"]
+        settings["email_notification"] = email
         task = TaskDefinition("smtp_test", "FREE SMTP 测试", "local.test", ())
         result = RunResult("smtp_test", RunStatus.SUCCESS, 1, 1)
         logs: list[str] = []

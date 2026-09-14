@@ -43,12 +43,14 @@ def send_run_notification(
     # 类型与取值范围在这里不再重复校验。
     configuration = settings.get("email_notification") or {}
     if not configuration.get("enabled", False):
+        log("邮件通知跳过：设置里的「任务结束后发送通知」未开启")
         return False
 
     status = summary.status.value
     notify_on = configuration.get("notify_on", DEFAULT_NOTIFY_ON)
     if not notify_on or status not in notify_on:
         # 空列表 = 所有状态都不通知（用户手写 [] 的意图是"全部不发"）。
+        log(f"邮件通知跳过：当前状态 {status} 不在通知范围 {list(notify_on)} 内")
         return False
 
     host = configuration.get("smtp_host", DEFAULT_SMTP_HOST)
@@ -95,10 +97,27 @@ def send_run_notification(
             return False
     except (OSError, smtplib.SMTPException) as exc:
         log(f"邮件通知发送失败: {exc}")
+        log(_mismatch_hint(security, port, exc))
         return False
 
     log(f"邮件通知已发送: {', '.join(recipients)}")
     return True
+
+
+def _mismatch_hint(security: str, port: int, exc: Exception) -> str:
+    """把「端口与安全方式配错」的底层报错翻译成可操作的提示。"""
+
+    message = str(exc)
+    if "WRONG_VERSION_NUMBER" in message or "unknown protocol" in message:
+        # 用 SSL 去连 STARTTLS 端口（或反之）：服务端回的是明文，握手必然失败。
+        expected = 465 if security == "ssl" else 587
+        return (
+            f"提示：{security.upper()} 通常配合端口 {expected}，当前是 {port}。"
+            "请把端口与安全方式改成同一组（SSL+465 或 STARTTLS+587）。"
+        )
+    if "Connection unexpectedly closed" in message:
+        return f"提示：端口 {port} 可能不接受 {security.upper()}，SSL 用 465，STARTTLS 用 587。"
+    return ""
 
 
 def _collect_attachment_paths(blocks: Iterable[_EmailBlock]) -> list[Path]:
