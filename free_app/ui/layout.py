@@ -6,7 +6,7 @@ from collections.abc import Callable
 from typing import Any, NamedTuple
 
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QIntValidator
+from PySide6.QtGui import QFontMetrics, QIntValidator
 from PySide6.QtWidgets import (
     QFrame,
     QGridLayout,
@@ -34,6 +34,7 @@ from free_app.ui.theme import (
     BUTTON_WIDTH_NARROW,
     COMBO_WIDTH_NARROW,
     CONTROL_HEIGHT,
+    CONTROL_HEIGHT_COMPACT,
     GAP_SM,
 )
 from free_app.ui.theme_qss import (
@@ -73,10 +74,14 @@ PAGE_BASE_QSS = (
 # 左右取 0：卡片外缘直接贴到滚动区边缘，横向留白全部由导航栏间距
 # 与窗口外边距承担——否则左侧会叠成「导航间距 + 页边距」两层，
 # 比右侧多出一截。
-SETTINGS_PAGE_MARGINS = (0, 16, 0, 16)
+SETTINGS_PAGE_MARGINS = (0, 8, 0, 8)
 # 卡片内边距：标签、输入框与卡片边框之间的距离。
-SETTINGS_CARD_PADDING = (16, 16, 16, 16)
-SETTINGS_PAGE_SPACING = 16
+# 上下比左右紧：卡片内的行本身已有行距，上下再留 16px 会让卡片顶部
+# 空出一大块，第一行看起来浮在卡片中间。
+SETTINGS_CARD_PADDING = (16, 12, 16, 12)
+# 页内块间距。标题与第一张卡片、卡片与说明文字都用这一档，
+# 比卡片之间的间距（SETTINGS_CARD_SPACING）更紧，标题才不像悬在半空。
+SETTINGS_PAGE_SPACING = 8
 SETTINGS_CARD_SPACING = 14
 SETTINGS_ROW_SPACING = 12
 SETTINGS_LABEL_WIDTH = 152
@@ -457,9 +462,11 @@ def settings_header(
     """
 
     header = QWidget()
-    # 只给最小高度、不写死高度：按钮的实际高度由样式表决定（比控件高 2px），
-    # 固定高度会把右侧按钮上下各裁掉一截（「测试识别」「刷新」等）。
-    header.setMinimumHeight(CONTROL_HEIGHT)
+    # 四页高度统一为按钮高度：没有按钮的页（运行设置）也要占同样高度，
+    # 否则它的标题和卡片会比其它页高出一截，看起来像两套排版。
+    # 按钮的实际高度是 CONTROL_HEIGHT 加上下各 1px 边框，按 CONTROL_HEIGHT
+    # 设高会把按钮上下各裁掉 1px。
+    header.setFixedHeight(CONTROL_HEIGHT + 2)
     row = QHBoxLayout(header)
     row.setContentsMargins(0, 0, 0, 0)
     row.setSpacing(SETTINGS_ROW_SPACING)

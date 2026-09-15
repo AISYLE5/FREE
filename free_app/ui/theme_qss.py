@@ -572,9 +572,12 @@ PAGE_BASE_QSS = MESSAGE_BOX_QSS + SCROLLBAR_QSS + COMMON_CONTROLS_QSS + PAGE_TIT
 
 # 分页与分组标题：section_heading() 生成的控件样式，设置页与任务管理页共用。
 SECTION_QSS = (
+    # 分页标题用与控件同高的字号：20px 的标题行高 26px，与 40px 的
+    # 页头按钮放在一起时视觉分量相当，标题不会显得又小又轻、
+    # 上下留出一大块空白。
     "            QLabel#settingsSectionTitle {\n"
     f"                color: {_t.TEXT};\n"
-    f"                font-size: {_t.FONT_XL}px;\n"
+    f"                font-size: {_t.FONT_TITLE}px;\n"
     f"                font-weight: {_t.WEIGHT_BOLD};\n"
     "            }\n"
     "            QLabel#settingsSectionSubtitle {\n"
@@ -630,10 +633,8 @@ SETTINGS_TYPO_QSS = (
     "            QDialog QLineEdit, QDialog QComboBox {\n"
     f"                font-size: {_t.FONT_SM}px;\n"
     "            }\n"
-    "            QLabel#settingsSectionTitle {\n"
-    f"                font-size: {_t.FONT_LG}px;\n"
-    f"                font-weight: {_t.WEIGHT_BOLD};\n"
-    "            }\n"
+    # 分页标题的字号由 SECTION_QSS 统一定义，这里不再覆盖——
+    # 两处各写一遍会让同一个标题在不同页面显示成不同大小。
     "            QLabel#settingsCardTitle, QLabel#settingsGroupTitle {\n"
     f"                font-size: {_t.FONT_SM}px;\n"
     f"                font-weight: {_t.WEIGHT_BOLD};\n"
