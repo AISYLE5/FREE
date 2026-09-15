@@ -102,7 +102,9 @@ from free_app.ui.ocr_panel import (  # noqa: F401  测试从本模块导入
 from free_app.ui.theme import BUTTON_SECONDARY
 
 # 页面内容区边距：与任务管理页的页头左右留白保持一致。
-CONTENT_MARGINS = (28, 22, 28, 22)
+# 页面外边距：左右收窄到 20，与卡片内边距、导航栏间距一起构成
+# 「外松内紧」的一档比例（20 / 16 / 12）。
+CONTENT_MARGINS = (16, 22, 16, 22)
 CONTENT_SPACING = 14
 
 
@@ -363,6 +365,8 @@ class SettingsDialog(BackgroundTaskOwner, QDialog):
         stacked.setObjectName("settingsStack")
         nav.currentRowChanged.connect(stacked.setCurrentIndex)
         content_row = QHBoxLayout()
+        # 导航栏与内容区之间的横向间隙。收窄到与页面外边距同档，
+        # 让「导航栏 → 卡片」和「卡片 → 窗口右缘」看起来一样宽。
         content_row.setSpacing(16)
         content_row.addWidget(nav_panel)
         content_row.addWidget(stacked, 1)

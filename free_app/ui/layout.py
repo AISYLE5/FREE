@@ -68,7 +68,14 @@ PAGE_BASE_QSS = (
 # ------------------------------------------------------- 设置页统一排版尺度
 # 四个分页（运行设置 / 任务执行 / OCR 模型 / 邮件通知）共用这一套尺度：
 # 页边距、区块间距、标签列宽与行距都从这里取，避免各页各调一套。
-SETTINGS_PAGE_MARGINS = (20, 20, 20, 20)
+# 卡片与内容区边缘之间的**外**间距。比卡片内边距紧一档：
+# 外面这一圈是"页面留白"，里面那圈才是"卡片留白"，两者不该同值。
+# 左右取 0：卡片外缘直接贴到滚动区边缘，横向留白全部由导航栏间距
+# 与窗口外边距承担——否则左侧会叠成「导航间距 + 页边距」两层，
+# 比右侧多出一截。
+SETTINGS_PAGE_MARGINS = (0, 16, 0, 16)
+# 卡片内边距：标签、输入框与卡片边框之间的距离。
+SETTINGS_CARD_PADDING = (16, 16, 16, 16)
 SETTINGS_PAGE_SPACING = 16
 SETTINGS_CARD_SPACING = 14
 SETTINGS_ROW_SPACING = 12
@@ -83,7 +90,9 @@ SETTINGS_LABEL_COLUMN_SPACING = 16
 SETTINGS_LIST_ROW = "settingsListRow"
 SETTINGS_TABLE_HEADER = "settingsTableHeader"
 # 页头右侧操作按钮的最小宽度：不同文案的按钮在同一行里宽度一致。
-HEADER_ACTION_MIN_WIDTH = 96
+# 取值须容下最长文案（「发送测试邮件」14px 约 90px）加上左右各 16px 内边距，
+# 否则文字会被按钮裁掉。
+HEADER_ACTION_MIN_WIDTH = 128
 # 卡片内行内按钮（浏览 / 刷新 / 重置）的最小宽度。
 ROW_ACTION_MIN_WIDTH = 96
 # 控件列的最小宽度：窄窗口下输入框与下拉框仍能正常使用。
@@ -135,7 +144,11 @@ def secondary_button(
     打开即可——选中态样式已并入同一角色（``:checked``），不必另建 objectName。
     """
 
-    button = _make_button(text, object_name, None, None, width)
+    # 传了 minimum_width 就说明这条文案比默认宽度长：此时不再锁死宽度，
+    # 否则 setFixedWidth 会盖过 setMinimumWidth，按钮按默认宽度把文字裁掉。
+    button = _make_button(
+        text, object_name, None, None, None if minimum_width is not None else width
+    )
 
     if minimum_width is not None:
         button.setMinimumWidth(minimum_width)
@@ -566,7 +579,7 @@ def option_card(
     heading: str | None,
     content: QLayout | None = None,
     *,
-    margins: tuple[int, int, int, int] = SETTINGS_PAGE_MARGINS,
+    margins: tuple[int, int, int, int] = SETTINGS_CARD_PADDING,
 ) -> QFrame:
     """设置页的内容卡片：可选标题 + 内容布局。
 

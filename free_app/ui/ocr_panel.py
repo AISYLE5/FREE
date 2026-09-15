@@ -200,7 +200,8 @@ class OcrModelPanel(QWidget):
         # 下载源固定为「自动」：按镜像顺序尝试，不再暴露选择项。
         self._model_sections_layout = QGridLayout()
         self._model_sections_layout.setContentsMargins(0, 0, 0, 0)
-        self._model_sections_layout.setHorizontalSpacing(16)
+        # 两列卡片之间的横向间距。比卡片内行距（8px）略大，仍能看出是两列。
+        self._model_sections_layout.setHorizontalSpacing(8)
         self._model_sections_layout.setVerticalSpacing(16)
         self._model_section_widgets = (
             self._build_model_section("det", "检测模型 · Det"),

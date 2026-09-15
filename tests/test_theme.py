@@ -201,3 +201,60 @@ def test_weights_are_real() -> None:
     weights = _int_tokens("WEIGHT_")
     fake = {name: weight for name, weight in weights.items() if weight not in ALLOWED_WEIGHTS}
     assert not fake, f"这些字重 YaHei 不提供，渲染时会退化成 400 或 700：{fake}"
+
+
+# ---------------------------------------------------------------- 控件几何
+
+
+def test_buttons_fit_their_labels() -> None:
+    """按钮必须容得下自己的文案，否则文字会被裁掉。
+
+    这条约束对应 `secondary_button` 的一个坑：它默认锁死宽度，
+    而 `setFixedWidth` 会盖过 `setMinimumWidth`，所以传了
+    `minimum_width` 的长文案按钮（「发送测试邮件」）会被裁。
+    """
+
+    import os
+
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+    from PySide6.QtGui import QFontMetrics
+    from PySide6.QtWidgets import QApplication
+
+    from free_app.ui.layout import (
+        danger_button,
+        primary_button,
+        secondary_button,
+        stop_button,
+    )
+
+    app = QApplication.instance() or QApplication([])
+    del app
+
+    labels = (
+        "任务管理",
+        "执行全部",
+        "刷新",
+        "发送测试邮件",
+        "清理全部截图",
+        "下载",
+        "保存",
+        "删除",
+    )
+    builders = (
+        lambda text: secondary_button(text, minimum_width=128),
+        lambda text: secondary_button(text),
+        lambda text: primary_button(text),
+        lambda text: danger_button(text),
+        lambda text: stop_button(text),
+    )
+
+    clipped = []
+    for build in builders:
+        for label in labels:
+            button = build(label)
+            needed = QFontMetrics(button.font()).horizontalAdvance(label) + 32
+            hint = max(button.sizeHint().width(), button.minimumWidth())
+            if button.maximumWidth() < needed and hint < needed:
+                clipped.append((label, hint, needed))
+    assert not clipped, f"按钮宽度容不下文案：{clipped}"
