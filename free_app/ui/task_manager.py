@@ -344,8 +344,8 @@ class _TaskToast(QFrame):
             }}
             QLabel#taskToastTitle {{
                 color: {_t.DANGER_TEXT};
-                font-size: {_t.FONT_MD}px;
-                font-weight: {_t.WEIGHT_SEMIBOLD};
+                font-size: {_t.FONT_SM}px;
+                font-weight: {_t.WEIGHT_BOLD};
                 background: transparent;
             }}
             QLabel#taskToastMessage {{
@@ -2397,7 +2397,7 @@ class TaskManagerWidget(BackgroundTaskOwner, QWidget):
             "            QLabel#taskManagerDirtyLabel {\n"
             f"                color: {_t.WARN_TEXT};\n"
             f"                font-size: {_t.FONT_XS}px;\n"
-            f"                font-weight: {_t.WEIGHT_SEMIBOLD};\n"
+            f"                font-weight: {_t.WEIGHT_BOLD};\n"
             "                padding: 0 2px;\n"
             "            }\n"
             "            QFrame#taskManagerHLine, QFrame#taskManagerVLine {\n"
@@ -2413,7 +2413,7 @@ class TaskManagerWidget(BackgroundTaskOwner, QWidget):
             f"                color: {_t.TEXT_LABEL};\n"
             f"                padding: {_t.GAP_MD}px {_t.PAD_SM}px;\n"
             "                border-bottom: 3px solid transparent;\n"
-            f"                font-weight: {_t.WEIGHT_SEMIBOLD};\n"
+            f"                font-weight: {_t.WEIGHT_BOLD};\n"
             "                min-width: 100px;\n"
             "            }\n"
             "            QTabBar::tab:selected {\n"
@@ -2428,7 +2428,7 @@ class TaskManagerWidget(BackgroundTaskOwner, QWidget):
             + _theme_qss.SECTION_QSS
             + _theme_qss.CARD_TITLE_QSS
             + _theme_qss.OCR_FEEDBACK_QSS
-            + f"            QFormLayout QLabel {{ color: {_t.TEXT_LABEL}; font-size: {_t.FONT_MD}px; }}\n"
+            + f"            QFormLayout QLabel {{ color: {_t.TEXT_LABEL}; font-size: {_t.FONT_SM}px; }}\n"
             + _theme_qss.MESSAGE_BOX_QSS
             + _theme_qss.SCROLLBAR_QSS
             + _theme_qss.COMMON_CONTROLS_QSS

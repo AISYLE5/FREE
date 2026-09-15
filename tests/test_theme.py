@@ -160,3 +160,44 @@ def test_no_gradient_tokens() -> None:
     """按钮用纯色三态，不再用渐变——渐变会额外制造只有它才用到的颜色。"""
     source = THEME_PATH.read_text(encoding="utf-8")
     assert "qlineargradient" not in source
+
+
+# ---------------------------------------------------------------- 排版
+
+# 字号台阶只允许这几档。新增字号先确认现有台阶表达不了该层级。
+ALLOWED_FONT_SIZES = frozenset({12, 14, 16, 20, 24})
+# 相邻两档的最小间距：差 1px 的两档读不出层级，等于没有层级。
+MIN_SIZE_STEP = 2
+# Microsoft YaHei 只有 Regular(400) 与 Bold(700) 两个字面，
+# 其它字重会被 Qt 合成成这两档之一，写出来是假的层级。
+ALLOWED_WEIGHTS = frozenset({400, 700})
+
+
+def _int_tokens(prefix: str) -> dict[str, int]:
+    source = THEME_PATH.read_text(encoding="utf-8")
+    return {
+        name: int(value)
+        for name, value in re.findall(rf"^({prefix}[A-Z_]*)\s*=\s*(\d+)", source, re.M)
+    }
+
+
+def test_font_scale_is_sparse_and_snapped() -> None:
+    """字号台阶必须落在允许的档位上，且相邻两档至少差 2px。"""
+    sizes = _int_tokens("FONT_")
+    off_scale = {name: size for name, size in sizes.items() if size not in ALLOWED_FONT_SIZES}
+    assert not off_scale, f"字号不在允许的台阶上：{off_scale}"
+
+    ordered = sorted(sizes.items(), key=lambda item: item[1])
+    too_close = [
+        (first, second)
+        for (first, first_size), (second, second_size) in zip(ordered, ordered[1:])
+        if second_size - first_size < MIN_SIZE_STEP
+    ]
+    assert not too_close, f"相邻两档字号只差 1px，读不出层级：{too_close}"
+
+
+def test_weights_are_real() -> None:
+    """字重只能取字体真实提供的两档，避免写出渲染不出来的层级。"""
+    weights = _int_tokens("WEIGHT_")
+    fake = {name: weight for name, weight in weights.items() if weight not in ALLOWED_WEIGHTS}
+    assert not fake, f"这些字重 YaHei 不提供，渲染时会退化成 400 或 700：{fake}"

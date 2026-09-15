@@ -72,11 +72,16 @@ def main(argv: Sequence[str] | None = None) -> int:
     from PySide6.QtGui import QFont
     from PySide6.QtWidgets import QApplication
 
+    from free_app.ui.theme import FONT_FAMILY, FONT_SM
+
     base_directory = default_base_directory()
     bootstrap_user_data(base_directory)
     application = QApplication(sys.argv)
     application.setApplicationName("FREE")
-    application.setFont(QFont("Microsoft YaHei", 9))
+    # 默认字号取设计令牌：列表行等未显式写 font-size 的控件据此渲染。
+    base_font = QFont(FONT_FAMILY)
+    base_font.setPixelSize(FONT_SM)
+    application.setFont(base_font)
     window = create_window(base_directory)
     window.show()
     return application.exec()

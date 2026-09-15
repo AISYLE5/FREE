@@ -118,7 +118,9 @@ class JsonViewerWidget(QWidget):
         layout.setSpacing(12)
         self.editor = QPlainTextEdit()
         self.editor.setReadOnly(True)
-        self.editor.setFont(QFont("Microsoft YaHei", 10))
+        viewer_font = QFont(_t.FONT_FAMILY)
+        viewer_font.setPixelSize(_t.FONT_XS)
+        self.editor.setFont(viewer_font)
         self.editor.setPlainText(json.dumps(data, ensure_ascii=False, indent=2))
         layout.addWidget(self.editor, 1)
 
@@ -160,7 +162,9 @@ class RunViewerWidget(QWidget):
         self.log_edit = QPlainTextEdit()
         self.log_edit.setObjectName("runLogEdit")
         self.log_edit.setReadOnly(True)
-        self.log_edit.setFont(QFont("Microsoft YaHei", 10))
+        log_font = QFont(_t.FONT_FAMILY)
+        log_font.setPixelSize(_t.FONT_XS)
+        self.log_edit.setFont(log_font)
         layout.addWidget(self.log_edit, 1)
 
         hint = QLabel("调试运行不会自动清理 App 或关闭 MuMu。")
@@ -215,7 +219,7 @@ class RunViewerWidget(QWidget):
 
     def _paint_status(self, color: str) -> None:
         self.status_label.setStyleSheet(
-            f"font-size: {_t.FONT_MD}px; font-weight: {_t.WEIGHT_SEMIBOLD}; "
+            f"font-size: {_t.FONT_SM}px; font-weight: {_t.WEIGHT_BOLD}; "
             f"color: {color}; "
             f"background: {_t.SURFACE_CARD}; border: 1px solid {_t.BORDER}; "
             f"border-radius: {_t.RADIUS_MD}px; padding: 7px {_t.GAP_LG}px;"

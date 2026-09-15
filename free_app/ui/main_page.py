@@ -53,7 +53,7 @@ def build_app_icon() -> QIcon:
         )
         painter.setPen(QColor(_t.TEXT_ON_BRAND))
         painter.setFont(
-            QFont("Microsoft YaHei", max(8, int(size * 0.54)), QFont.Weight.Bold)
+            QFont(_t.FONT_FAMILY, max(8, int(size * 0.54)), QFont.Weight.Bold)
         )
         painter.drawText(QRectF(0, 0, size, size), Qt.AlignmentFlag.AlignCenter, "F")
         painter.end()
@@ -173,7 +173,10 @@ class MainPage(QWidget):
         self.log_view.setObjectName("logView")
         self.log_view.setReadOnly(True)
         self.log_view.setLineWrapMode(QPlainTextEdit.LineWrapMode.NoWrap)
-        self.log_view.setFont(QFont("Microsoft YaHei", 9))
+        # 日志用等宽数字可读的最小档；字号取令牌，不再单独写磅值。
+        log_font = QFont(_t.FONT_FAMILY)
+        log_font.setPixelSize(_t.FONT_XS)
+        self.log_view.setFont(log_font)
         log_layout.addWidget(self.log_view, 1)
 
         self.content_splitter = QSplitter(Qt.Orientation.Horizontal)
@@ -204,7 +207,9 @@ class MainPage(QWidget):
         title_column.addWidget(title)
         title_column.addWidget(self.subtitle_label)
         title_widget = QWidget()
-        title_widget.setFixedWidth(210)
+        # 20px 的「MuMu 自动化控制台」实测约 201px，留出边距后需要 230px；
+        # 210px 会把标题挤成省略号。
+        title_widget.setFixedWidth(230)
         title_widget.setLayout(title_column)
 
         self.device_label = QLabel("设备：检查中…")
@@ -298,11 +303,11 @@ class MainPage(QWidget):
             QLabel#titleLabel {{
                 color: {_t.TEXT};
                 font-size: {_t.FONT_XL}px;
-                font-weight: {_t.WEIGHT_SEMIBOLD};
+                font-weight: {_t.WEIGHT_BOLD};
             }}
             QLabel#taskSectionTitle {{
                 color: {_t.TEXT};
-                font-size: {_t.FONT_XL}px;
+                font-size: {_t.FONT_LG}px;
                 font-weight: {_t.WEIGHT_BOLD};
             }}
             QLabel#taskSortHint {{
@@ -317,7 +322,7 @@ class MainPage(QWidget):
                 min-width: 190px;
                 padding: {_t.PAD_XS}px {_t.PAD_SM}px;
                 border-radius: {_t.RADIUS_MD}px;
-                font-weight: {_t.WEIGHT_MEDIUM};
+                font-weight: {_t.WEIGHT_BOLD};
             }}
             QLabel#deviceBadge[state="ready"] {{
                 background: {_t.BRAND_TINT};
