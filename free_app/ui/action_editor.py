@@ -23,6 +23,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+import free_app.ui.theme as _t
 import free_app.ui.theme_qss as _theme_qss
 from free_app.core.action_schema import (
     ATOMIC_TYPES,
@@ -88,7 +89,7 @@ class _StepsFieldLabel(QWidget):
         title_label = QLabel(title)
         title_label.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop)
         self.summary = ElidedLabel("0 个步骤")
-        self.summary.setStyleSheet("color: #6e8580;")
+        self.summary.setStyleSheet(f"color: {_t.TEXT_MUTED};")
         layout.addWidget(title_label)
         layout.addWidget(self.summary)
 

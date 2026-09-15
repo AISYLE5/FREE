@@ -93,7 +93,7 @@ class SettingsComboBox(QComboBox):
 
             painter.setRenderHint(QPainter.RenderHint.Antialiasing)
 
-            painter.setPen(QPen(QColor(_t.BRAND_TRACK), 1.0))
+            painter.setPen(QPen(QColor(_t.BORDER), 1.0))
 
             painter.setBrush(QColor(_t.SURFACE_CARD))
 

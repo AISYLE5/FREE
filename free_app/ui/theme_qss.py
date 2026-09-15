@@ -8,7 +8,6 @@ from free_app.ui.theme import (
     BUTTON_MIN_WIDTH_WIDE,
     BUTTON_NEUTRAL,
     BUTTON_PRIMARY,
-    BUTTON_RUN,
     BUTTON_SECONDARY,
     BUTTON_STOP,
     BUTTON_WIDTH,
@@ -17,14 +16,7 @@ from free_app.ui.theme import (
     BUTTON_WIDTH_NARROW,
     COMBO_WIDTH_NARROW,
     CONTROL_HEIGHT,
-    DARK_PRESSED_VGRAD,
     FONT_TITLE,
-    GREEN_DIAG,
-    GREEN_VGRAD,
-    GREEN_VGRAD_HOVER,
-    RED_VGRAD,
-    RED_VGRAD_HOVER,
-    TEXT_HEADING,
     WEIGHT_BOLD,
 )
 
@@ -34,7 +26,7 @@ UNIFIED_FORM_CONTROLS_QSS = (
     f"                border: 1px solid {_t.BORDER};\n"
     f"                border-radius: {_t.RADIUS_MD}px;\n"
     f"                color: {_t.TEXT};\n"
-    f"                selection-background-color: {_t.BRAND_WASH};\n"
+    f"                selection-background-color: {_t.BRAND_TINT};\n"
     "            }\n"
     "            QLineEdit, QSpinBox, QDoubleSpinBox {\n"
     f"                min-height: {_t.CONTROL_HEIGHT}px;\n"
@@ -46,7 +38,7 @@ UNIFIED_FORM_CONTROLS_QSS = (
     "            }\n"
     "            QLineEdit:hover, QSpinBox:hover, QDoubleSpinBox:hover, QTextEdit:hover, QPlainTextEdit:hover {\n"
     f"                background: {_t.SURFACE_CARD};\n"
-    f"                border-color: {_t.BRAND_LINE_HOVER};\n"
+    f"                border-color: {_t.BRAND_LINE};\n"
     "            }\n"
     "            QLineEdit:focus, QSpinBox:focus, QDoubleSpinBox:focus, QTextEdit:focus, QPlainTextEdit:focus {\n"
     f"                background: {_t.SURFACE_CARD};\n"
@@ -65,10 +57,10 @@ UNIFIED_COMBO_QSS = (
     f"                border-radius: {_t.RADIUS_MD}px;\n"
     f"                background: {_t.SURFACE_CARD};\n"
     f"                color: {_t.TEXT};\n"
-    f"                selection-background-color: {_t.BRAND_WASH};\n"
+    f"                selection-background-color: {_t.BRAND_TINT};\n"
     "            }\n"
     "            QComboBox:hover {\n"
-    f"                border-color: {_t.BRAND_LINE_HOVER};\n"
+    f"                border-color: {_t.BRAND_LINE};\n"
     f"                background: {_t.SURFACE_CARD};\n"
     "            }\n"
     "            QComboBox::down-arrow {\n"
@@ -93,13 +85,13 @@ UNIFIED_COMBO_QSS = (
     "            QComboBox QAbstractItemView {\n"
     f"                min-width: {_t.BUTTON_MIN_WIDTH_WIDE}px;\n"
     f"                background: {_t.SURFACE_CARD};\n"
-    f"                color: {_t.TEXT_SECTION};\n"
+    f"                color: {_t.TEXT};\n"
     f"                border: 1px solid {_t.BORDER_STRONG};\n"
     f"                border-radius: {_t.RADIUS_MD}px;\n"
     f"                padding: {_t.GAP_SM}px;\n"
     "                outline: 0;\n"
-    f"                selection-background-color: {_t.BRAND_WASH};\n"
-    f"                selection-color: {_t.BRAND_TEXT};\n"
+    f"                selection-background-color: {_t.BRAND_TINT};\n"
+    f"                selection-color: {_t.BRAND_DEEP};\n"
     "            }\n"
     "            QComboBox QAbstractItemView::item {\n"
     f"                min-height: {_t.CONTROL_HEIGHT_COMPACT}px;\n"
@@ -107,8 +99,8 @@ UNIFIED_COMBO_QSS = (
     f"                border-radius: {_t.RADIUS_MD}px;\n"
     "            }\n"
     "            QComboBox QAbstractItemView::item:hover {\n"
-    f"                background: {_t.BRAND_WASH_HOVER};\n"
-    f"                color: {_t.BRAND_TEXT};\n"
+    f"                background: {_t.BRAND_TINT_SOFT};\n"
+    f"                color: {_t.BRAND_DEEP};\n"
     "            }\n"
 )
 
@@ -127,18 +119,18 @@ UNIFIED_CHECKBOX_QSS = (
     f"                background: {_t.SURFACE_CARD};\n"
     "            }\n"
     "            QCheckBox::indicator:checked {\n"
-    f"                background: {GREEN_DIAG};\n"
+    f"                background: {_t.BRAND};\n"
     f"                border-color: {_t.BRAND};\n"
     "            }\n"
     "            QCheckBox::indicator:hover {\n"
-    f"                border-color: {_t.BRAND_LINE_HOVER};\n"
+    f"                border-color: {_t.BRAND_LINE};\n"
     "            }\n"
 )
 
-# 通用按钮：**六个语义角色**，每个角色三态（常态 / 悬停 / 按下）。
+# 通用按钮：**五个语义角色**，每个角色三态（常态 / 悬停 / 按下）。
 #
-# 角色名即 objectName，定义在 ``ui_tokens``（BUTTON_*）。控件通过
-# ``ui_common`` 的工厂函数设置角色，两侧不会各写一遍字符串字面量。
+# 角色名即 objectName，定义在 ``theme.py``（BUTTON_*）。控件通过
+# ``layout.py`` 的工厂函数设置角色，两侧不会各写一遍字符串字面量。
 #
 # 所有角色共用同一套几何（高度 / 圆角 / 内边距 / 字重），差异只在配色，
 # 因此按钮不会因角色不同而在成排布局里跳动。
@@ -156,24 +148,24 @@ _GEOMETRY_QSS = (
 _STATE_QSS = (
     "            QPushButton:disabled, QToolButton:disabled {\n"
     f"                color: {_t.TEXT_DISABLED};\n"
-    f"                background: {_t.SURFACE_DISABLED};\n"
-    f"                border-color: {_t.BORDER_FAINT};\n"
+    f"                background: {_t.SURFACE_SECTION};\n"
+    f"                border-color: {_t.BORDER_SOFT};\n"
     "            }\n"
 )
 
 # 次要按钮：浅绿，最常用的默认外观。
 _SECONDARY_QSS = (
     f"            QPushButton#{BUTTON_SECONDARY} {{\n"
-    f"                color: {_t.BRAND_TEXT_SOFT};\n"
-    f"                background: {_t.BRAND_FILL};\n"
-    f"                border: 1px solid {_t.BRAND_LINE_SOFT};\n"
+    f"                color: {_t.BRAND_DEEP};\n"
+    f"                background: {_t.BRAND_TINT_SOFT};\n"
+    f"                border: 1px solid {_t.BRAND_LINE};\n"
     "            }\n"
     f"            QPushButton#{BUTTON_SECONDARY}:hover {{\n"
-    f"                background: {_t.BRAND_WASH};\n"
-    f"                border-color: {_t.BRAND_LINE_HOVER};\n"
+    f"                background: {_t.BRAND_TINT};\n"
+    f"                border-color: {_t.BRAND_LINE};\n"
     "            }\n"
     f"            QPushButton#{BUTTON_SECONDARY}:pressed {{\n"
-    f"                background: {_t.BRAND_WASH_PRESSED};\n"
+    f"                background: {_t.BRAND_TINT_STRONG};\n"
     f"                border-color: {_t.BRAND_LINE};\n"
     "            }\n"
     # 可切换的次要按钮：选中时实心主色（原「显示坐标」工具按钮）。
@@ -188,36 +180,36 @@ _SECONDARY_QSS = (
     "            }\n"
 )
 
-# 主按钮：绿色渐变，白字。:default 一并纳入，让对话框默认按钮自动获得同款。
+# 主按钮：品牌绿实心，白字。:default 一并纳入，让对话框默认按钮自动获得同款。
 _PRIMARY_QSS = (
     f"            QPushButton#{BUTTON_PRIMARY}, QPushButton:default {{\n"
     f"                min-width: {_t.BUTTON_WIDTH_NARROW}px;\n"
     f"                padding: 0 {_t.PAD_LG}px;\n"
     f"                color: {_t.TEXT_ON_BRAND};\n"
-    f"                background: {GREEN_VGRAD};\n"
+    f"                background: {_t.BRAND};\n"
     "                border: none;\n"
     "            }\n"
     f"            QPushButton#{BUTTON_PRIMARY}:hover, QPushButton:default:hover {{\n"
-    f"                background: {GREEN_VGRAD_HOVER};\n"
+    f"                background: {_t.BRAND_DARK};\n"
     "            }\n"
     f"            QPushButton#{BUTTON_PRIMARY}:pressed, QPushButton:default:pressed {{\n"
-    f"                background: {DARK_PRESSED_VGRAD};\n"
+    f"                background: {_t.BRAND_DEEP};\n"
     "            }\n"
 )
 
 # 中性按钮：浅灰，用于取消 / 返回这类"退出"语义。
 _NEUTRAL_QSS = (
     f"            QPushButton#{BUTTON_NEUTRAL} {{\n"
-    f"                color: {_t.TEXT_BUTTON};\n"
-    f"                background: {_t.SURFACE_SUBTLE};\n"
+    f"                color: {_t.TEXT_LABEL};\n"
+    f"                background: {_t.SURFACE_PAGE};\n"
     f"                border: 1px solid {_t.BORDER};\n"
     "            }\n"
     f"            QPushButton#{BUTTON_NEUTRAL}:hover {{\n"
-    f"                background: {_t.BRAND_WASH_HOVER};\n"
-    f"                border-color: {_t.BRAND_LINE_HOVER};\n"
+    f"                background: {_t.BRAND_TINT_SOFT};\n"
+    f"                border-color: {_t.BRAND_LINE};\n"
     "            }\n"
     f"            QPushButton#{BUTTON_NEUTRAL}:pressed {{\n"
-    f"                background: {_t.BRAND_WASH_PRESSED};\n"
+    f"                background: {_t.BRAND_TINT_STRONG};\n"
     "            }\n"
 )
 
@@ -230,45 +222,28 @@ _DANGER_QSS = (
     "            }\n"
     f"            QPushButton#{BUTTON_DANGER}:hover {{\n"
     f"                background: {_t.DANGER_FILL_HOVER};\n"
-    f"                border-color: {_t.DANGER_LINE_HOVER};\n"
+    f"                border-color: {_t.DANGER_LINE};\n"
     "            }\n"
     f"            QPushButton#{BUTTON_DANGER}:pressed {{\n"
-    f"                background: {_t.DANGER_FILL_PRESSED};\n"
-    f"                border-color: {_t.DANGER_LINE_PRESSED};\n"
+    f"                background: {_t.DANGER_FILL_HOVER};\n"
+    f"                border-color: {_t.DANGER_TEXT};\n"
     "            }\n"
 )
 
-# 运行按钮：蓝色实心，用于"运行 / 试运行"这类与保存区分开的操作。
-_RUN_QSS = (
-    f"            QPushButton#{BUTTON_RUN} {{\n"
-    f"                color: {_t.TEXT_ON_BRAND};\n"
-    f"                background: {_t.RUN_BLUE};\n"
-    f"                border: 1px solid {_t.RUN_BLUE};\n"
-    "            }\n"
-    f"            QPushButton#{BUTTON_RUN}:hover {{\n"
-    f"                background: {_t.RUN_BLUE_HOVER};\n"
-    f"                border-color: {_t.RUN_BLUE_HOVER};\n"
-    "            }\n"
-    f"            QPushButton#{BUTTON_RUN}:pressed {{\n"
-    f"                background: {_t.RUN_BLUE_PRESSED};\n"
-    f"                border-color: {_t.RUN_BLUE_PRESSED};\n"
-    "            }\n"
-)
-
-# 停止按钮：红色渐变。主页"停止"与调试视图"停止"共用同一角色。
+# 停止按钮：危险红实心。主页"停止"与调试视图"停止"共用同一角色。
 _STOP_QSS = (
     f"            QPushButton#{BUTTON_STOP} {{\n"
     f"                color: {_t.TEXT_ON_BRAND};\n"
-    f"                background: {RED_VGRAD};\n"
+    f"                background: {_t.DANGER_SOLID};\n"
     "                border: none;\n"
     "            }\n"
     f"            QPushButton#{BUTTON_STOP}:hover {{\n"
-    f"                background: {RED_VGRAD_HOVER};\n"
+    f"                background: {_t.DANGER_SOLID_HOVER};\n"
     "            }\n"
     f"            QPushButton#{BUTTON_STOP}:disabled {{\n"
     f"                color: {_t.TEXT_DISABLED};\n"
-    f"                background: {_t.SURFACE_DISABLED};\n"
-    f"                border: 1px solid {_t.BORDER_FAINT};\n"
+    f"                background: {_t.SURFACE_SECTION};\n"
+    f"                border: 1px solid {_t.BORDER_SOFT};\n"
     "            }\n"
 )
 
@@ -276,8 +251,8 @@ _STOP_QSS = (
 # 仅覆盖配色，几何仍由上面的角色规则决定。
 _RUNSTATE_QSS = (
     f'            QPushButton[runState="busy"]:disabled {{\n'
-    f"                color: {_t.TEXT_MUTED_ALT};\n"
-    f"                background: {_t.SURFACE_DISABLED};\n"
+    f"                color: {_t.TEXT_MUTED};\n"
+    f"                background: {_t.SURFACE_SECTION};\n"
     f"                border-color: {_t.BORDER};\n"
     "            }\n"
     f'            QPushButton[runState="stop"] {{\n'
@@ -295,8 +270,8 @@ _RUNSTATE_QSS = (
     "            }\n"
     f'            QPushButton[runState="stopping"]:disabled {{\n'
     f"                color: {_t.WARN_TEXT};\n"
-    f"                background: {_t.WARN_FILL_DEEP};\n"
-    f"                border-color: {_t.WARN_LINE_ALT};\n"
+    f"                background: {_t.WARN_FILL};\n"
+    f"                border-color: {_t.WARN_LINE};\n"
     "            }\n"
 )
 
@@ -307,7 +282,6 @@ UNIFIED_BUTTONS_QSS = (
     + _PRIMARY_QSS
     + _NEUTRAL_QSS
     + _DANGER_QSS
-    + _RUN_QSS
     + _STOP_QSS
     + _RUNSTATE_QSS
 )
@@ -338,12 +312,12 @@ PANEL_CONTENT_QSS = (
     f"                background: {_t.SURFACE_CARD};\n"
     f"                border: 1px solid {_t.BORDER};\n"
     f"                border-radius: {_t.RADIUS_MD}px;\n"
-    f"                color: {_t.TEXT_SECTION};\n"
+    f"                color: {_t.TEXT};\n"
     "                outline: 0;\n"
     "            }\n"
     "            QPlainTextEdit {\n"
     f"                padding: {_t.PAD_MD}px;\n"
-    f"                selection-background-color: {_t.BRAND_WASH};\n"
+    f"                selection-background-color: {_t.BRAND_TINT};\n"
     f"                font-size: {_t.FONT_MD}px;\n"
     "            }\n"
     "            QTreeWidget::item {\n"
@@ -352,11 +326,11 @@ PANEL_CONTENT_QSS = (
     "                border: none;\n"
     "            }\n"
     "            QTreeWidget::item:selected {\n"
-    f"                background: {_t.BRAND_WASH};\n"
-    f"                color: {_t.BRAND_TEXT};\n"
+    f"                background: {_t.BRAND_TINT};\n"
+    f"                color: {_t.BRAND_DEEP};\n"
     "            }\n"
     "            QTreeWidget::item:hover {\n"
-    f"                background: {_t.BRAND_WASH_HOVER};\n"
+    f"                background: {_t.BRAND_TINT_SOFT};\n"
     "            }\n"
 )
 
@@ -377,10 +351,10 @@ SCROLLBAR_QSS = (
     f"                min-height: {_t.PAD_LG}px;\n"
     f"                min-width: {_t.PAD_LG}px;\n"
     f"                border-radius: {_t.RADIUS_SM}px;\n"
-    f"                background: {_t.BRAND_TRACK};\n"
+    f"                background: {_t.SCROLL_HANDLE};\n"
     "            }\n"
     "            QScrollBar::handle:vertical:hover, QScrollBar::handle:horizontal:hover {\n"
-    f"                background: {_t.BRAND_TRACK_HOVER};\n"
+    f"                background: {_t.SCROLL_HANDLE_HOVER};\n"
     "            }\n"
     "            QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical,\n"
     "            QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal {\n"
@@ -400,11 +374,11 @@ SCROLLBAR_QSS = (
 
 MESSAGE_BOX_QSS = (
     "            QMessageBox, QMessageBox QWidget {\n"
-    f"                background: {_t.SURFACE_PAGE_ALT};\n"
+    f"                background: {_t.SURFACE_PAGE};\n"
     f"                color: {_t.TEXT};\n"
     "            }\n"
     "            QMessageBox QLabel {\n"
-    f"                background: {_t.SURFACE_PAGE_ALT};\n"
+    f"                background: {_t.SURFACE_PAGE};\n"
     f"                color: {_t.TEXT};\n"
     "            }\n"
     "            QMessageBox QPushButton {\n"
@@ -414,15 +388,15 @@ MESSAGE_BOX_QSS = (
     f"                border: 1px solid {_t.BORDER};\n"
     f"                border-radius: {_t.RADIUS_MD}px;\n"
     f"                background: {_t.SURFACE_CARD};\n"
-    f"                color: {_t.TEXT_BUTTON};\n"
+    f"                color: {_t.TEXT_LABEL};\n"
     f"                font-weight: {_t.WEIGHT_SEMIBOLD};\n"
     "            }\n"
     "            QMessageBox QPushButton:hover {\n"
-    f"                background: {_t.BRAND_WASH_HOVER};\n"
-    f"                border-color: {_t.BRAND_LINE_HOVER};\n"
+    f"                background: {_t.BRAND_TINT_SOFT};\n"
+    f"                border-color: {_t.BRAND_LINE};\n"
     "            }\n"
     "            QMessageBox QPushButton:pressed {\n"
-    f"                background: {_t.BRAND_WASH_PRESSED};\n"
+    f"                background: {_t.BRAND_TINT_STRONG};\n"
     f"                border-color: {_t.BRAND_LINE};\n"
     "            }\n"
     f"            QMessageBox QPushButton#{_t.BUTTON_DIALOG} {{\n"
@@ -435,16 +409,16 @@ MESSAGE_BOX_QSS = (
     f"                min-height: {_t.CONTROL_HEIGHT}px;\n"
     f"                padding: 0 {_t.PAD_MD}px;\n"
     f"                color: {_t.TEXT_ON_BRAND};\n"
-    f"                background: {GREEN_VGRAD};\n"
+    f"                background: {_t.BRAND};\n"
     "                border: none;\n"
     f"                border-radius: {_t.RADIUS_MD}px;\n"
     f"                font-weight: {_t.WEIGHT_SEMIBOLD};\n"
     "            }\n"
     "            QMessageBox QPushButton:default:hover {\n"
-    f"                background: {GREEN_VGRAD_HOVER};\n"
+    f"                background: {_t.BRAND_DARK};\n"
     "            }\n"
     "            QMessageBox QPushButton:default:pressed {\n"
-    f"                background: {DARK_PRESSED_VGRAD};\n"
+    f"                background: {_t.BRAND_DEEP};\n"
     "            }\n"
 )
 
@@ -452,7 +426,7 @@ MESSAGE_BOX_QSS = (
 
 CARD_TITLE_QSS = (
     "            QLabel#settingsCardTitle {\n"
-    f"                color: {_t.TEXT_SECTION};\n"
+    f"                color: {_t.TEXT};\n"
     f"                font-size: {_t.FONT_LG}px;\n"
     f"                font-weight: {_t.WEIGHT_SEMIBOLD};\n"
     f"                padding: {_t.RADIUS_SM}px 0;\n"
@@ -461,10 +435,10 @@ CARD_TITLE_QSS = (
 
 OCR_FEEDBACK_QSS = (
     "            QLabel#settingsOcrFeedback {\n"
-    f"                color: {_t.TEXT_MUTED_ALT};\n"
+    f"                color: {_t.TEXT_MUTED};\n"
     f"                font-size: {_t.FONT_SM}px;\n"
     f"                padding: {_t.RADIUS_SM}px {_t.PAD_XS}px;\n"
-    f"                background: {_t.SURFACE_SUBTLE};\n"
+    f"                background: {_t.SURFACE_PAGE};\n"
     f"                border-radius: {_t.RADIUS_SM}px;\n"
     "            }\n"
 )
@@ -485,7 +459,7 @@ COMBO_POPUP_QSS = f"""
         border: none;
         outline: none;
         padding: 0;
-        color: {_t.TEXT_SECTION};
+        color: {_t.TEXT};
     }}
 
     QListWidget#settingsComboPopupList::item {{
@@ -495,13 +469,13 @@ COMBO_POPUP_QSS = f"""
     }}
 
     QListWidget#settingsComboPopupList::item:hover {{
-        background: {_t.BRAND_WASH_HOVER};
-        color: {_t.BRAND_TEXT};
+        background: {_t.BRAND_TINT_SOFT};
+        color: {_t.BRAND_DEEP};
     }}
 
     QListWidget#settingsComboPopupList::item:selected {{
-        background: {_t.BRAND_WASH};
-        color: {_t.BRAND_TEXT};
+        background: {_t.BRAND_TINT};
+        color: {_t.BRAND_DEEP};
     }}
 
     QListWidget#settingsComboPopupList::corner {{
@@ -525,7 +499,7 @@ COMBO_POPUP_QSS = f"""
     QListWidget#settingsComboPopupList QScrollBar::handle:vertical {{
         min-height: {_t.PAD_LG}px;
         border-radius: {_t.RADIUS_SM}px;
-        background: {_t.BRAND_TRACK};
+        background: {_t.SCROLL_HANDLE};
     }}
 
     QListWidget#settingsComboPopupList QScrollBar::add-line:vertical,
@@ -542,28 +516,28 @@ COMBO_POPUP_QSS = f"""
 
 LIST_QSS = (
     "            QListWidget#settingsTaskList {\n"
-    f"                background: {_t.SURFACE_SUBTLE};\n"
+    f"                background: {_t.SURFACE_PAGE};\n"
     f"                border: 1px solid {_t.BORDER_SOFT};\n"
     f"                border-radius: {_t.RADIUS_MD}px;\n"
     f"                padding: {_t.RADIUS_SM}px;\n"
     "                outline: 0;\n"
     "            }\n"
     "            QListWidget#settingsTaskList::item {\n"
-    f"                background: {_t.SURFACE_SUBTLE};\n"
+    f"                background: {_t.SURFACE_PAGE};\n"
     f"                border: 1px solid {_t.BORDER_SOFT};\n"
     f"                border-radius: {_t.RADIUS_MD}px;\n"
     f"                padding: {_t.PAD_SM}px {_t.GAP_LG}px;\n"
-    f"                color: {_t.TEXT_SECTION};\n"
+    f"                color: {_t.TEXT};\n"
     f"                margin-bottom: {_t.RADIUS_SM}px;\n"
     "            }\n"
     "            QListWidget#settingsTaskList::item:hover {\n"
-    f"                background: {_t.BRAND_WASH_HOVER};\n"
-    f"                border-color: {_t.BRAND_LINE_SOFT};\n"
+    f"                background: {_t.BRAND_TINT_SOFT};\n"
+    f"                border-color: {_t.BRAND_LINE};\n"
     "            }\n"
     "            QListWidget#settingsTaskList::item:selected {\n"
-    f"                background: {_t.BRAND_FILL};\n"
+    f"                background: {_t.BRAND_TINT};\n"
     f"                border: 1px solid {_t.BRAND_LINE};\n"
-    f"                color: {_t.BRAND_TEXT};\n"
+    f"                color: {_t.BRAND_DEEP};\n"
     "                outline: none;\n"
     "            }\n"
 )
@@ -585,7 +559,7 @@ OUTLINE_COMBO_WIDTH = COMBO_WIDTH_NARROW
 # 主页独有，不进公共样式。
 PAGE_TITLE_QSS = (
     "            QLabel#settingsPageTitle {\n"
-    f"                color: {TEXT_HEADING};\n"
+    f"                color: {_t.TEXT};\n"
     f"                font-size: {FONT_TITLE}px;\n"
     f"                font-weight: {WEIGHT_BOLD};\n"
     "            }\n"
@@ -604,15 +578,15 @@ SECTION_QSS = (
     f"                font-weight: {_t.WEIGHT_BOLD};\n"
     "            }\n"
     "            QLabel#settingsSectionSubtitle {\n"
-    f"                color: {_t.TEXT_MUTED_ALT};\n"
+    f"                color: {_t.TEXT_MUTED};\n"
     f"                font-size: {_t.FONT_SM}px;\n"
     "            }\n"
     "            QLabel#settingsSectionNote {\n"
-    f"                color: {_t.TEXT_MUTED_ALT};\n"
+    f"                color: {_t.TEXT_MUTED};\n"
     f"                font-size: {_t.FONT_XS}px;\n"
     "            }\n"
     "            QLabel#settingsGroupTitle {\n"
-    f"                color: {_t.TEXT_SECTION};\n"
+    f"                color: {_t.TEXT};\n"
     f"                font-size: {_t.FONT_MD}px;\n"
     f"                font-weight: {_t.WEIGHT_SEMIBOLD};\n"
     "            }\n"
@@ -627,16 +601,16 @@ SECTION_QSS = (
 # 行高、内边距、圆角与分隔线因此完全一致。
 SETTINGS_ROWS_QSS = (
     "            QFrame#settingsListRow {\n"
-    f"                background: {_t.SURFACE_SUBTLE};\n"
+    f"                background: {_t.SURFACE_PAGE};\n"
     f"                border: 1px solid {_t.BORDER_SOFT};\n"
     f"                border-radius: {_t.RADIUS_MD}px;\n"
     "            }\n"
     "            QFrame#settingsListRow:hover {\n"
-    f"                background: {_t.BRAND_WASH_HOVER};\n"
-    f"                border-color: {_t.BRAND_LINE_SOFT};\n"
+    f"                background: {_t.BRAND_TINT_SOFT};\n"
+    f"                border-color: {_t.BRAND_LINE};\n"
     "            }\n"
     "            QFrame#settingsListRow[selected=\"true\"] {\n"
-    f"                background: {_t.BRAND_FILL};\n"
+    f"                background: {_t.BRAND_TINT};\n"
     f"                border-color: {_t.BRAND_LINE};\n"
     "            }\n"
     "            QFrame#settingsTableHeader {\n"
@@ -703,4 +677,3 @@ SETTINGS_TYPO_QSS = (
     f"                font-weight: {_t.WEIGHT_UI_MEDIUM};\n"
     "            }\n"
 )
-

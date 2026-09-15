@@ -170,7 +170,7 @@ class RunViewerWidget(QWidget):
     def start_run(self, task_name: str) -> None:
         """重置面板并把运行标记为进行中。"""
         self.status_label.setText("运行中")
-        self._paint_status("#0c6e63")
+        self._paint_status(_t.BRAND_DEEP)
         self.progress_label.setText(f"{task_name or '单动作测试'} · 准备连接设备")
         self.log_edit.clear()
         self.stop_button.setEnabled(True)
@@ -189,13 +189,13 @@ class RunViewerWidget(QWidget):
         self.stop_button.setEnabled(False)
         if result.status == RunStatus.SUCCESS:
             self.status_label.setText("成功")
-            self._paint_status("#0c6e63")
+            self._paint_status(_t.BRAND_DEEP)
         elif result.status == RunStatus.STOPPED:
             self.status_label.setText("已停止")
-            self._paint_status("#95651b")
+            self._paint_status(_t.WARN_TEXT)
         else:
             self.status_label.setText("失败")
-            self._paint_status("#a3403b")
+            self._paint_status(_t.DANGER_TEXT)
         self.progress_label.setText(
             f"当前动作 {result.completed_steps} / {result.total_steps}"
         )
@@ -209,7 +209,7 @@ class RunViewerWidget(QWidget):
         """准备失败后把面板标记为未运行。"""
         self.stop_button.setEnabled(False)
         self.status_label.setText("未运行")
-        self._paint_status("#a3403b")
+        self._paint_status(_t.DANGER_TEXT)
         self.progress_label.setText("设备准备失败")
         self.append_log(message)
 

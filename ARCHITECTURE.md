@@ -56,8 +56,8 @@ flowchart TD
 颜色、圆角、字号、字重、间距定义在 `ui/theme.py`，QSS 写在 `ui/theme_qss.py`，
 页面模块只追加自己的例外规则。
 
-按钮有六个语义角色：`primaryButton` / `secondaryButton` / `neutralButton` /
-`dangerButton` / `runButton` / `stopButton`。差异只在配色，高度/圆角/内边距由样式表统一给出
+按钮有五个语义角色：`primaryButton` / `secondaryButton` / `neutralButton` /
+`dangerButton` / `stopButton`。差异只在配色，高度/圆角/内边距由样式表统一给出
 （常高 `CONTROL_HEIGHT`，紧凑场景用 `CONTROL_HEIGHT_COMPACT`），所以成排按钮天然对齐，
 执行状态切换只改文字不改几何、整排不跳动。
 

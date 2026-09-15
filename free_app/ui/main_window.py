@@ -209,7 +209,7 @@ class MainWindow(QMainWindow):
         # 必须留在窗口的样式表里；页面只负责 ``appRoot`` 内容区。
 
         self.setStyleSheet(
-            f"QMainWindow {{ background: {_t.SURFACE_PAGE}; color: {_t.TEXT_STRONG}; }}"
+            f"QMainWindow {{ background: {_t.SURFACE_PAGE}; color: {_t.TEXT}; }}"
         )
 
         splitter_handle = self._main_page.content_splitter.handle(1)

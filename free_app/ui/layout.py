@@ -26,7 +26,6 @@ from free_app.ui.theme import (
     BUTTON_MIN_WIDTH_WIDE,
     BUTTON_NEUTRAL,
     BUTTON_PRIMARY,
-    BUTTON_RUN,
     BUTTON_SECONDARY,
     BUTTON_STOP,
     BUTTON_WIDTH,
@@ -183,24 +182,13 @@ def danger_button(
     return button
 
 
-def run_button(
-    text: str,
-    *,
-    width: int | None = None,
-    object_name: str | None = BUTTON_RUN,
-) -> QPushButton:
-    """运行按钮（蓝色实心）：用于"运行 / 试运行"这类与保存区分开的操作。"""
-
-    return _make_button(text, object_name, None, None, width)
-
-
 def stop_button(
     text: str,
     *,
     width: int | None = None,
     object_name: str | None = BUTTON_STOP,
 ) -> QPushButton:
-    """停止按钮（红色渐变）：主页"停止"与调试视图"停止"共用同一角色。"""
+    """停止按钮（危险红实心）：主页"停止"与调试视图"停止"共用同一角色。"""
 
     return _make_button(text, object_name, None, None, width)
 

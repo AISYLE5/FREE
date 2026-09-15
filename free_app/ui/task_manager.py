@@ -85,7 +85,6 @@ from free_app.ui.common import (
     danger_button,
     page_title,
     primary_button,
-    run_button,
     secondary_button,
 )
 from free_app.ui.theme import (
@@ -344,13 +343,13 @@ class _TaskToast(QFrame):
                 border-radius: {_t.RADIUS_MD}px;
             }}
             QLabel#taskToastTitle {{
-                color: {_t.DANGER_TEXT_ALT};
+                color: {_t.DANGER_TEXT};
                 font-size: {_t.FONT_MD}px;
                 font-weight: {_t.WEIGHT_SEMIBOLD};
                 background: transparent;
             }}
             QLabel#taskToastMessage {{
-                color: {_t.TEXT_SECTION};
+                color: {_t.TEXT};
                 font-size: {_t.FONT_SM}px;
                 background: transparent;
             }}
@@ -731,7 +730,7 @@ class TaskManagerWidget(BackgroundTaskOwner, QWidget):
         self.copy_button.clicked.connect(self._duplicate_current)
         self.delete_button = danger_button("删除", minimum_width=None)
         self.delete_button.clicked.connect(self._delete_current)
-        self.run_action_button = run_button("运行")
+        self.run_action_button = secondary_button("运行", width=None)
         self.run_action_button.clicked.connect(self._run_current)
         self.cancel_button = secondary_button("取消", object_name=BUTTON_NEUTRAL)
         self.cancel_button.clicked.connect(self._cancel_current_editor)
@@ -2381,7 +2380,7 @@ class TaskManagerWidget(BackgroundTaskOwner, QWidget):
             "\n"
             + _theme_qss.PANEL_BASE_QSS
             + LIST_QSS
-            + f"            QDialog {{ background: {_t.SURFACE_PAGE_ALT}; color: {_t.TEXT}; }}\n"
+            + f"            QDialog {{ background: {_t.SURFACE_PAGE}; color: {_t.TEXT}; }}\n"
             "            QFrame#taskManagerLeftPanel {\n"
             f"                background: {_t.SURFACE_CARD};\n"
             f"                border: 1px solid {_t.BORDER_SOFT};\n"
@@ -2396,19 +2395,13 @@ class TaskManagerWidget(BackgroundTaskOwner, QWidget):
             f"                background: {_t.SURFACE_CARD};\n"
             "            }\n"
             "            QLabel#taskManagerDirtyLabel {\n"
-            f"                color: {_t.WARN_TEXT_ALT};\n"
+            f"                color: {_t.WARN_TEXT};\n"
             f"                font-size: {_t.FONT_XS}px;\n"
             f"                font-weight: {_t.WEIGHT_SEMIBOLD};\n"
             "                padding: 0 2px;\n"
             "            }\n"
-            "            QFrame#taskManagerHLine {\n"
-            "                background: qlineargradient(x1:0, y1:0, x2:1, y2:0, "
-            f"stop:0 {_t.BORDER_SOFT}, stop:0.5 {_t.BRAND_TRACK}, stop:1 {_t.BORDER_SOFT});\n"
-            "                border: none;\n"
-            "            }\n"
-            "            QFrame#taskManagerVLine {\n"
-            "                background: qlineargradient(x1:0, y1:0, x2:0, y2:1, "
-            f"stop:0 {_t.BORDER_SOFT}, stop:0.5 {_t.BRAND_TRACK}, stop:1 {_t.BORDER_SOFT});\n"
+            "            QFrame#taskManagerHLine, QFrame#taskManagerVLine {\n"
+            f"                background: {_t.BORDER_SOFT};\n"
             "                border: none;\n"
             "            }\n"
             "            QTabWidget#taskManagerTabs::pane {\n"
@@ -2424,13 +2417,13 @@ class TaskManagerWidget(BackgroundTaskOwner, QWidget):
             "                min-width: 100px;\n"
             "            }\n"
             "            QTabBar::tab:selected {\n"
-            f"                color: {_t.BRAND_TEXT};\n"
+            f"                color: {_t.BRAND_DEEP};\n"
             f"                border-bottom: 3px solid {_t.BRAND};\n"
-            f"                background: {_t.BRAND_WASH_HOVER};\n"
+            f"                background: {_t.BRAND_TINT_SOFT};\n"
             "            }\n"
             "            QTabBar::tab:hover {\n"
-            f"                color: {_t.BRAND_TEXT};\n"
-            f"                background: {_t.SURFACE_SUBTLE};\n"
+            f"                color: {_t.BRAND_DEEP};\n"
+            f"                background: {_t.SURFACE_PAGE};\n"
             "            }\n"
             + _theme_qss.SECTION_QSS
             + _theme_qss.CARD_TITLE_QSS

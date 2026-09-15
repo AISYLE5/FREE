@@ -96,17 +96,9 @@ class MainPage(QWidget):
         "skipped": "未执行",
         "completed_today": "今日已完成",
     }
-    # 任务状态 → 列表行文字颜色。取值同样取自 ui_tokens，
-    # 让"界面一共用了哪些颜色"只有一个来源。
-    _STATE_COLORS = {
-        "pending": QColor(_t.TEXT_SECTION),
-        "running": QColor(_t.BRAND),
-        "success": QColor(_t.SUCCESS_TEXT_SOFT),
-        "failed": QColor(_t.DANGER_TEXT_ALT),
-        "stopped": QColor(_t.WARN_TEXT_DEEP),
-        "skipped": QColor(_t.TEXT_FAINT),
-        "completed_today": QColor(_t.SUCCESS_TEXT_SOFT),
-    }
+    # 任务状态不另设行色：QSS 里 `QListWidget#taskList::item` 的 color
+    # 会覆盖 setForeground，逐状态上色实际从未生效。状态差异由第二行的
+    # 状态文字承担，配色清单因此不必再为每个状态单独建一个颜色。
 
     def __init__(self, *, make_adb: Callable[[], AdbClient]) -> None:
         super().__init__()
@@ -285,7 +277,7 @@ class MainPage(QWidget):
             f"""
             QMainWindow, QWidget#appRoot {{
                 background: {_t.SURFACE_PAGE};
-                color: {_t.TEXT_STRONG};
+                color: {_t.TEXT};
             }}
             QFrame#surface {{
                 background: {_t.SURFACE_CARD};
@@ -304,17 +296,17 @@ class MainPage(QWidget):
                 padding-right: 5px;
             }}
             QLabel#titleLabel {{
-                color: {_t.TEXT_STRONG};
+                color: {_t.TEXT};
                 font-size: {_t.FONT_XL}px;
                 font-weight: {_t.WEIGHT_SEMIBOLD};
             }}
             QLabel#taskSectionTitle {{
-                color: {_t.TEXT_HEADING};
+                color: {_t.TEXT};
                 font-size: {_t.FONT_XL}px;
                 font-weight: {_t.WEIGHT_BOLD};
             }}
             QLabel#taskSortHint {{
-                color: {_t.TEXT_FAINT};
+                color: {_t.TEXT_MUTED};
                 font-size: {_t.FONT_SM}px;
             }}
             QLabel#mutedLabel {{
@@ -328,9 +320,9 @@ class MainPage(QWidget):
                 font-weight: {_t.WEIGHT_MEDIUM};
             }}
             QLabel#deviceBadge[state="ready"] {{
-                background: {_t.SUCCESS_FILL};
-                color: {_t.SUCCESS_TEXT};
-                border: 1px solid {_t.SUCCESS_LINE};
+                background: {_t.BRAND_TINT};
+                color: {_t.BRAND_DEEP};
+                border: 1px solid {_t.BRAND_LINE};
             }}
             QLabel#deviceBadge[state="checking"] {{
                 background: {_t.WARN_FILL};
@@ -339,25 +331,25 @@ class MainPage(QWidget):
             }}
             QLabel#deviceBadge[state="error"] {{
                 background: {_t.DANGER_FILL};
-                color: {_t.DANGER_TEXT_ALT};
+                color: {_t.DANGER_TEXT};
                 border: 1px solid {_t.DANGER_LINE};
             }}
             QToolButton#settingsButton {{
                 min-width: {_t.BUTTON_WIDTH_ICON}px;
                 max-width: {_t.BUTTON_WIDTH_ICON}px;
                 padding: 0;
-                color: {_t.TEXT_BUTTON};
+                color: {_t.TEXT_LABEL};
                 background: {_t.SURFACE_CARD};
                 border: 1px solid {_t.BORDER};
                 border-radius: {_t.RADIUS_MD}px;
             }}
             QToolButton#settingsButton:hover {{
-                color: {_t.BRAND_TEXT_SOFT};
-                background: {_t.BRAND_WASH_HOVER};
-                border-color: {_t.BRAND_LINE_HOVER};
+                color: {_t.BRAND_DEEP};
+                background: {_t.BRAND_TINT_SOFT};
+                border-color: {_t.BRAND_LINE};
             }}
             QToolButton#settingsButton:pressed {{
-                background: {_t.BRAND_WASH_PRESSED};
+                background: {_t.BRAND_TINT_STRONG};
                 border-color: {_t.BRAND_LINE};
             }}
             QListWidget#taskList {{
@@ -367,29 +359,29 @@ class MainPage(QWidget):
                 padding: 2px 1px;
             }}
             QListWidget#taskList::item {{
-                background: {_t.SURFACE_SUBTLE};
+                background: {_t.SURFACE_PAGE};
                 border: 1px solid {_t.BORDER_SOFT};
                 border-radius: {_t.RADIUS_MD}px;
                 padding: 11px {_t.PAD_SM}px;
-                color: {_t.TEXT_SECTION};
+                color: {_t.TEXT};
             }}
             QListWidget#taskList::item:hover {{
-                background: {_t.BRAND_WASH_HOVER};
-                border-color: {_t.BRAND_LINE_SOFT};
+                background: {_t.BRAND_TINT_SOFT};
+                border-color: {_t.BRAND_LINE};
             }}
             QListWidget#taskList::item:selected {{
-                background: {_t.BRAND_FILL};
-                border: 1px solid {_t.BRAND_LINE};
-                color: {_t.BRAND_TEXT};
+                background: {_t.BRAND_TINT};
+                border: 1px solid {_t.BRAND};
+                color: {_t.BRAND_DEEP};
                 outline: none;
             }}
             QPlainTextEdit#logView {{
-                background: {_t.SURFACE_SUBTLE};
-                color: {_t.TEXT_SECTION};
+                background: {_t.SURFACE_PAGE};
+                color: {_t.TEXT};
                 border: 1px solid {_t.BORDER_SOFT};
                 border-radius: 0;
                 padding: 9px;
-                selection-background-color: {_t.BRAND_WASH};
+                selection-background-color: {_t.BRAND_TINT};
                 selection-color: {_t.TEXT};
             }}
             QSplitter#contentSplitter::handle {{
@@ -398,7 +390,7 @@ class MainPage(QWidget):
             }}
             QStatusBar {{
                 background: {_t.SURFACE_SECTION};
-                color: {_t.TEXT_MUTED_ALT};
+                color: {_t.TEXT_MUTED};
                 border-top: 1px solid {_t.BORDER_SOFT};
             }}
             """
@@ -456,9 +448,6 @@ class MainPage(QWidget):
             item.setText(
                 f"{row + 1:02d}  {self.display_task_name(task)}\n"
                 f"{self._STATE_LABELS.get(state, state)}  ·  {len(task.actions)} 个动作"
-            )
-            item.setForeground(
-                self._STATE_COLORS.get(state, self._STATE_COLORS["pending"])
             )
             return
 
