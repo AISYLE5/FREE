@@ -81,11 +81,15 @@ from free_app.ui.common import (
     SettingsComboBox,
     back_button,
     card_title,
+    PANEL_LEFT_WIDTH,
     confirm_dialog,
+    PANEL_HEADER_HEIGHT,
     danger_button,
+    horizontal_divider,
     page_title,
     primary_button,
     secondary_button,
+    vertical_divider,
 )
 from free_app.ui.theme import (
     BUTTON_NEUTRAL,
@@ -169,7 +173,11 @@ class TaskManagerPage(QWidget):
         self.back_button.clicked.connect(on_back)
         header.addWidget(self.back_button)
 
-        layout.addLayout(header)
+        # 页头固定为与主页相同的高度：两页切换时内容区起点不移动。
+        header_widget = QWidget()
+        header_widget.setFixedHeight(PANEL_HEADER_HEIGHT)
+        header_widget.setLayout(header)
+        layout.addWidget(header_widget)
         self.content_layout = layout
 
         self._feedback_timer = QTimer(self)
@@ -462,15 +470,12 @@ class TaskManagerWidget(BackgroundTaskOwner, QWidget):
 
     def _build_ui(self) -> None:
         root = QVBoxLayout(self)
-        # 让编辑器主体与页面边缘齐平，与主页表面一致；
-        # 头部自管水平边距。
-        root.setContentsMargins(0, 8, 0, 0)
+        # 与主页同一套纵向链路：页头 → 2px 分隔线 → 三板块，
+        # 不再额外加顶部留白，两页的内容区起点因此相同。
+        root.setContentsMargins(0, 0, 0, 0)
         root.setSpacing(0)
 
-        h_line = QFrame()
-        h_line.setObjectName("taskManagerHLine")
-        h_line.setFixedHeight(2)
-        root.addWidget(h_line)
+        root.addWidget(horizontal_divider())
 
         body = QHBoxLayout()
         body.setSpacing(0)
@@ -530,13 +535,10 @@ class TaskManagerWidget(BackgroundTaskOwner, QWidget):
         )
         self.cleanup_mode_combo.hide()
 
-        left_panel.setFixedWidth(280)
+        left_panel.setFixedWidth(PANEL_LEFT_WIDTH)
         body.addWidget(left_panel)
 
-        v_line = QFrame()
-        v_line.setObjectName("taskManagerVLine")
-        v_line.setFixedWidth(2)
-        body.addWidget(v_line)
+        body.addWidget(vertical_divider())
 
         self.editor_stack = QStackedWidget()
         self.editor_stack.setObjectName("taskManagerEditors")
@@ -2400,7 +2402,8 @@ class TaskManagerWidget(BackgroundTaskOwner, QWidget):
             f"                font-weight: {_t.WEIGHT_BOLD};\n"
             "                padding: 0 2px;\n"
             "            }\n"
-            "            QFrame#taskManagerHLine, QFrame#taskManagerVLine {\n"
+            + _theme_qss.PANEL_DIVIDER_QSS
+            + "            QFrame#taskManagerHLine {\n"
             f"                background: {_t.BORDER_SOFT};\n"
             "                border: none;\n"
             "            }\n"

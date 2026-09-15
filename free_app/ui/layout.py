@@ -66,6 +66,36 @@ PAGE_BASE_QSS = (
     + SECTION_QSS
 )
 
+# --------------------------------------------------- 三板块页面统一尺度
+# 主页与任务管理页都是「左列表 + 分隔线 + 右内容」三栏结构。
+# 两页共用这几个常量，切换页面时板块边界不移动。
+PANEL_LEFT_WIDTH = 280
+PANEL_DIVIDER_WIDTH = 1
+# 页头高度：两页一致。主页页头里最高的是「标题 + 副标题」两行
+# （约 61px）与 50px 的动作栏，加上下内边距共需 86px；
+# 任务管理页的内容更矮，用同一高度后居中即可。
+# 取两者都能放下的值，内容区起点因此相同。
+PANEL_HEADER_HEIGHT = 86
+
+
+def vertical_divider() -> QFrame:
+    """三板块之间的竖向分隔线。"""
+
+    line = QFrame()
+    line.setObjectName("panelDividerV")
+    line.setFixedWidth(PANEL_DIVIDER_WIDTH)
+    return line
+
+
+def horizontal_divider() -> QFrame:
+    """页头与内容区之间的横向分隔线。"""
+
+    line = QFrame()
+    line.setObjectName("panelDividerH")
+    line.setFixedHeight(PANEL_DIVIDER_WIDTH)
+    return line
+
+
 # ------------------------------------------------------- 设置页统一排版尺度
 # 四个分页（运行设置 / 任务执行 / OCR 模型 / 邮件通知）共用这一套尺度：
 # 页边距、区块间距、标签列宽与行距都从这里取，避免各页各调一套。

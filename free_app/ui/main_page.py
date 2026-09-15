@@ -15,13 +15,13 @@ from PySide6.QtWidgets import (
     QListWidget,
     QListWidgetItem,
     QPlainTextEdit,
-    QSplitter,
     QToolButton,
     QVBoxLayout,
     QWidget,
 )
 
 import free_app.ui.theme as _t
+import free_app.ui.theme_qss as _theme_qss
 from free_app.core.models import TaskDefinition
 from free_app.device.adb import AdbClient
 from free_app.device.mumu import MuMuError
@@ -31,6 +31,12 @@ from free_app.ui.common import (
     PAGE_BASE_QSS,
     refresh_style,
     secondary_button,
+)
+from free_app.ui.layout import (
+    PANEL_HEADER_HEIGHT,
+    PANEL_LEFT_WIDTH,
+    horizontal_divider,
+    vertical_divider,
 )
 
 
@@ -116,14 +122,21 @@ class MainPage(QWidget):
 
     def _build_ui(self) -> None:
         root_layout = QVBoxLayout(self)
-        root_layout.setContentsMargins(0, 22, 0, 0)
-        root_layout.setSpacing(14)
-        root_layout.addLayout(self._build_header())
+        # 与任务管理页同一套页头尺度：上边距、页头高度、到内容区的距离
+        # 都取相同值，两页切换时内容区起点不移动。
+        root_layout.setContentsMargins(0, 0, 0, 0)
+        root_layout.setSpacing(0)
+        header = QWidget()
+        header.setFixedHeight(PANEL_HEADER_HEIGHT)
+        header.setLayout(self._build_header())
+        root_layout.addWidget(header)
+        root_layout.addWidget(horizontal_divider())
 
         task_panel = QFrame()
         task_panel.setObjectName("surface")
-        # 与任务管理页的 280px 面板加其 2px 分隔条对齐。
-        task_panel.setFixedWidth(282)
+        # 与任务管理页左板块同宽：两页共用一套三栏尺度，
+        # 切换时板块边界不移动。
+        task_panel.setFixedWidth(PANEL_LEFT_WIDTH)
         task_layout = QVBoxLayout(task_panel)
         task_layout.setContentsMargins(14, 14, 14, 14)
         task_layout.setSpacing(8)
@@ -164,7 +177,7 @@ class MainPage(QWidget):
 
         # 右侧是纯日志面板：只包含日志视图，不含状态徽标与进度区。
         log_panel = QFrame()
-        log_panel.setObjectName("statusPanel")
+        log_panel.setObjectName("taskManagerRightPanel")
         log_layout = QVBoxLayout(log_panel)
         log_layout.setContentsMargins(0, 0, 0, 0)
         log_layout.setSpacing(0)
@@ -179,24 +192,31 @@ class MainPage(QWidget):
         self.log_view.setFont(log_font)
         log_layout.addWidget(self.log_view, 1)
 
-        self.content_splitter = QSplitter(Qt.Orientation.Horizontal)
-        self.content_splitter.setObjectName("contentSplitter")
-        self.content_splitter.addWidget(task_panel)
-        self.content_splitter.addWidget(log_panel)
-        self.content_splitter.setHandleWidth(0)
-        self.content_splitter.setSizes([282, 800])
-        self.content_splitter.setCollapsible(0, False)
-        self.content_splitter.setStretchFactor(0, 0)
-        self.content_splitter.setStretchFactor(1, 1)
-        root_layout.addWidget(self.content_splitter, 1)
+        # 三板块与任务管理页同构：左板块 + 细分隔线 + 右板块，
+        # 用显式分隔线而不是 QSplitter——两页的分隔因此是同一个像素宽度，
+        # 切换时不会出现「线宽从 0 变成 2」的跳动。
+        body = QHBoxLayout()
+        body.setSpacing(0)
+        body.addWidget(task_panel)
+        body.addWidget(vertical_divider())
+        body.addWidget(log_panel, 1)
+        root_layout.addLayout(body, 1)
 
     def _build_header(self) -> QHBoxLayout:
         layout = QHBoxLayout()
-        layout.setContentsMargins(28, 0, 28, 0)
+        # 与任务管理页页头同一套内边距：两页标题与按钮的基线因此一致，
+        # 切换时页头内容不会上下移动。
+        layout.setContentsMargins(28, 16, 28, 8)
         layout.setSpacing(12)
         brand = QLabel("FREE")
         brand.setObjectName("brandLabel")
         brand.setFixedWidth(76)
+        # 品牌字按自身字号定高，不参与纵向拉伸——否则会被撑满页头高度，
+        # 背景与选中区域跟着变大。
+        brand.setFixedHeight(_t.FONT_TITLE + 12)
+        brand.setAlignment(
+            Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter
+        )
 
         title_column = QVBoxLayout()
         title_column.setSpacing(1)
@@ -288,6 +308,9 @@ class MainPage(QWidget):
                 background: {_t.SURFACE_CARD};
                 border: 1px solid {_t.BORDER_SOFT};
                 border-radius: 0;
+            }}
+            QFrame#taskManagerRightPanel {{
+                background: {_t.SURFACE_CARD};
             }}
             QFrame#mainActionBar {{
                 background: transparent;
@@ -389,16 +412,13 @@ class MainPage(QWidget):
                 selection-background-color: {_t.BRAND_TINT};
                 selection-color: {_t.TEXT};
             }}
-            QSplitter#contentSplitter::handle {{
-                background: transparent;
-                width: 0px;
-            }}
             QStatusBar {{
                 background: {_t.SURFACE_SECTION};
                 color: {_t.TEXT_MUTED};
                 border-top: 1px solid {_t.BORDER_SOFT};
             }}
             """
+            + _theme_qss.PANEL_DIVIDER_QSS
             + PAGE_BASE_QSS
         )
 

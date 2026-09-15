@@ -212,12 +212,6 @@ class MainWindow(QMainWindow):
             f"QMainWindow {{ background: {_t.SURFACE_PAGE}; color: {_t.TEXT}; }}"
         )
 
-        splitter_handle = self._main_page.content_splitter.handle(1)
-
-        if splitter_handle is not None:
-            splitter_handle.setCursor(Qt.CursorShape.ArrowCursor)
-
-            splitter_handle.setEnabled(False)
 
     def _wire_main_page_signals(self) -> None:
 

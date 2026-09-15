@@ -299,6 +299,15 @@ COMMON_CONTROLS_QSS = (
     + UNIFIED_BUTTONS_QSS
 )
 
+# 三板块页面（主页 / 任务管理）的分隔线：两页共用同一条规则，
+# 切换页面时分隔线的颜色与粗细不会变。
+PANEL_DIVIDER_QSS = (
+    "            QFrame#panelDividerV, QFrame#panelDividerH {\n"
+    f"                background: {_t.BORDER_SOFT};\n"
+    "                border: none;\n"
+    "            }\n"
+)
+
 # 嵌入式面板（查看器、对话框、任务管理页）的公共部分：透明背景。
 
 PANEL_BASE_QSS = (
