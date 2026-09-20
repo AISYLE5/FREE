@@ -73,15 +73,15 @@ from free_app.ui.background_task import BackgroundTaskOwner
 from free_app.ui.common import (
     LIST_QSS,
     PAGE_BASE_QSS,
+    PANEL_HEADER_HEIGHT,
+    PANEL_LEFT_WIDTH,
     ROW_BUTTON_HEIGHT,
     TOOL_BUTTON_WIDTH,
     QMessageBox,
     SettingsComboBox,
     back_button,
     card_title,
-    PANEL_LEFT_WIDTH,
     confirm_dialog,
-    PANEL_HEADER_HEIGHT,
     danger_button,
     horizontal_divider,
     page_title,
@@ -355,7 +355,7 @@ class CapsuleToast(QFrame):
 
     作为父控件内的浮层子控件，而不是独立置顶窗口：圆角、底色与边框全由
     QSS 绘制，不需要透明背景标记，也不会有手绘圆角与文字底色互相打架的问题。
-    语义由文案本身表达；错误详情放 tooltip，胶囊保持单行。
+    语义由文案本身表达；胶囊保持单行。
     """
 
     def __init__(
@@ -364,7 +364,6 @@ class CapsuleToast(QFrame):
         tone: str,
         text: str,
         *,
-        detail: str = "",
         duration: int = COPY_FEEDBACK_MS,
     ) -> None:
         super().__init__(parent)
@@ -373,7 +372,6 @@ class CapsuleToast(QFrame):
         self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose, True)
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         self.setStyleSheet(_CAPSULE_TOAST_QSS)
-        self.setToolTip(detail)
         self.setMaximumWidth(520)
 
         layout = QHBoxLayout(self)
@@ -382,7 +380,6 @@ class CapsuleToast(QFrame):
 
         label = ElidedLabel(text, self)
         label.setObjectName("capsuleText")
-        label.setToolTip(detail)
         layout.addWidget(label)
 
         self.adjustSize()
@@ -2278,7 +2275,7 @@ class TaskManagerWidget(BackgroundTaskOwner, QWidget):
 
         if self._task_toast is not None:
             self._task_toast.close()
-        popup = CapsuleToast(self, "error", title, detail=message)
+        popup = CapsuleToast(self, "error", title)
         self._task_toast = popup
         popup.show_timed()
         QTimer.singleShot(
