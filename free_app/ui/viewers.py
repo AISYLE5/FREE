@@ -1,8 +1,7 @@
-"""任务管理页的嵌入式查看器：JSON、运行输出与 UI 树。"""
+"""任务管理页的嵌入式查看器：运行输出与 UI 树。"""
 
 from __future__ import annotations
 
-import json
 from threading import Event
 from typing import Any
 
@@ -110,27 +109,6 @@ def _ui_tree_search_matches(
     if mode == "exact":
         return text_matches_exact(label, needle) or resource_id.strip() == needle
     return text_matches_fuzzy(label, needle) or needle.lower() in resource_id.lower()
-
-
-class JsonViewerWidget(QWidget):
-    """任务或复合任务 JSON 数据的只读内嵌查看器。"""
-
-    def __init__(self, parent: QWidget | None, data: Any) -> None:
-        super().__init__(parent)
-        self.setStyleSheet(PANEL_QSS)
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(24, 20, 24, 20)
-        layout.setSpacing(12)
-        self.editor = QPlainTextEdit()
-        self.editor.setReadOnly(True)
-        viewer_font = QFont(_t.FONT_FAMILY)
-        viewer_font.setPixelSize(_t.FONT_XS)
-        self.editor.setFont(viewer_font)
-        self.editor.setPlainText(json.dumps(data, ensure_ascii=False, indent=2))
-        layout.addWidget(self.editor, 1)
-
-    def load_data(self, data: Any) -> None:
-        self.editor.setPlainText(json.dumps(data, ensure_ascii=False, indent=2))
 
 
 class RunViewerWidget(QWidget):

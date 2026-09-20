@@ -6,7 +6,15 @@ import contextlib
 from collections.abc import Callable
 
 from PySide6.QtCore import QRectF, QSize, Qt, Signal
-from PySide6.QtGui import QColor, QDropEvent, QFont, QIcon, QPainter, QPixmap
+from PySide6.QtGui import (
+    QColor,
+    QDropEvent,
+    QFont,
+    QIcon,
+    QPainter,
+    QPainterPath,
+    QPixmap,
+)
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QFrame,
@@ -62,6 +70,64 @@ def build_app_icon() -> QIcon:
             QFont(_t.FONT_FAMILY, max(8, int(size * 0.54)), QFont.Weight.Bold)
         )
         painter.drawText(QRectF(0, 0, size, size), Qt.AlignmentFlag.AlignCenter, "F")
+        painter.end()
+        icon.addPixmap(pixmap)
+    return icon
+
+
+def build_settings_icon() -> QIcon:
+    """程序化绘制齿轮图标：梯形齿 + 中心圆孔，不依赖字体字形。"""
+    import math
+
+    def point(cx: float, cy: float, radius: float, degrees: float) -> tuple[float, float]:
+        rad = math.radians(degrees)
+        return cx + math.cos(rad) * radius, cy + math.sin(rad) * radius
+
+    icon = QIcon()
+    teeth = 8
+    step = 360.0 / teeth
+    for size in (16, 24, 32, 48, 64):
+        pixmap = QPixmap(size, size)
+        pixmap.fill(Qt.GlobalColor.transparent)
+        painter = QPainter(pixmap)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.setPen(Qt.PenStyle.NoPen)
+
+        center = size / 2.0
+        r_tip = size * 0.44
+        r_root = size * 0.32
+        r_hole = size * 0.13
+        root_half = step * 0.34
+        tip_half = step * 0.18
+
+        path = QPainterPath()
+        for i in range(teeth):
+            angle = i * step
+            x, y = point(center, center, r_root, angle - root_half)
+            if i == 0:
+                path.moveTo(x, y)
+            else:
+                path.lineTo(x, y)
+            # 梯形齿：齿顶比齿根窄。
+            x, y = point(center, center, r_tip, angle - tip_half)
+            path.lineTo(x, y)
+            x, y = point(center, center, r_tip, angle + tip_half)
+            path.lineTo(x, y)
+            x, y = point(center, center, r_root, angle + root_half)
+            path.lineTo(x, y)
+            # 齿根圆弧：细分六点，平滑过渡到下一个齿。
+            next_root = (i + 1) * step - root_half
+            for seg in range(1, 7):
+                a = angle + root_half + (next_root - angle - root_half) * seg / 6
+                x, y = point(center, center, r_root, a)
+                path.lineTo(x, y)
+        path.closeSubpath()
+        # OddEvenFill 下这条子路径会把中心挖空。
+        path.addEllipse(
+            QRectF(center - r_hole, center - r_hole, r_hole * 2, r_hole * 2)
+        )
+
+        painter.fillPath(path, QColor(_t.TEXT_LABEL))
         painter.end()
         icon.addPixmap(pixmap)
     return icon
@@ -279,16 +345,13 @@ class MainPage(QWidget):
 
         self.settings_button = QToolButton()
         self.settings_button.setObjectName("settingsButton")
-        self.settings_button.setText("⚙")
-        # 齿轮是图标字符而非界面文字；保持其符号字体，
-        # 这样它渲染为紧凑的单色图标，而不是回退字形。
-        # 宽度固定；高度与同排文字按钮一致（同一条样式表规则），
-        # 不再额外设 maximumHeight——那会让图标按钮比整排高出 2px。
-        self.settings_button.setFont(QFont("Segoe UI Symbol", 15))
+        self.settings_button.setText("")
+        # 用自绘图标而非 ⚙ 字符：符号字体在部分环境下缺字，
+        # 会渲染成方框。宽度固定，高度交给样式表。
+        self.settings_button.setIcon(build_settings_icon())
         self.settings_button.setFixedWidth(MAIN_ICON_BUTTON_WIDTH)
         self.settings_button.clicked.connect(self.settings_requested.emit)
 
-        layout.addStretch(1)
         layout.addWidget(self.task_manager_button)
         layout.addWidget(self.run_all_button)
         layout.addWidget(self.start_button)

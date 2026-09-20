@@ -13,7 +13,6 @@ from pathlib import Path
 from typing import Any
 
 from PySide6.QtCore import (
-    QPoint,
     Qt,
     QThread,
     QTimer,
@@ -31,7 +30,6 @@ from PySide6.QtWidgets import (
     QSizePolicy,
     QStackedWidget,
     QTabWidget,
-    QToolTip,
     QVBoxLayout,
     QWidget,
 )
@@ -96,13 +94,13 @@ from free_app.ui.theme import (
     BUTTON_SECONDARY,
 )
 from free_app.ui.viewers import (
-    JsonViewerWidget,
     RunViewerWidget,
     UiTreeDumpWidget,
     UiTreeDumpWorker,
 )
+from free_app.ui.widgets import ElidedLabel
 
-# "获取包名"结果提示的显示时长（毫秒）。
+# 胶囊提示显示时长（毫秒）。
 COPY_FEEDBACK_MS = 3000
 
 
@@ -126,6 +124,7 @@ class TaskManagerPage(QWidget):
         self._settings_path = settings_path
         self._base_directory = base_directory
         self.widget: TaskManagerWidget | None = None
+        self._feedback_capsule: CapsuleToast | None = None
         self._build_ui(on_back)
         self.setStyleSheet(PAGE_BASE_QSS)
 
@@ -163,12 +162,6 @@ class TaskManagerPage(QWidget):
         self.task_manager_dump_tree_button.hide()
         header.addWidget(self.task_manager_dump_tree_button)
 
-        self.task_manager_view_json_button = secondary_button(
-            "查看 JSON", width=TOOL_BUTTON_WIDTH
-        )
-        self.task_manager_view_json_button.hide()
-        header.addWidget(self.task_manager_view_json_button)
-
         self.back_button = back_button()
         self.back_button.clicked.connect(on_back)
         header.addWidget(self.back_button)
@@ -180,9 +173,6 @@ class TaskManagerPage(QWidget):
         layout.addWidget(header_widget)
         self.content_layout = layout
 
-        self._feedback_timer = QTimer(self)
-        self._feedback_timer.setSingleShot(True)
-        self._feedback_timer.timeout.connect(self.hide_copy_feedback)
 
     # -------------------------------------------------------------- 内嵌编辑器
 
@@ -204,9 +194,6 @@ class TaskManagerPage(QWidget):
             self.task_manager_dump_tree_button.clicked.connect(
                 widget._on_dump_tree_clicked
             )
-            self.task_manager_view_json_button.clicked.connect(
-                widget._on_view_json_clicked
-            )
         return self.widget
 
     def preload(self) -> None:
@@ -218,7 +205,6 @@ class TaskManagerPage(QWidget):
             self.task_manager_pointer_button,
             self.task_manager_copy_package_button,
             self.task_manager_dump_tree_button,
-            self.task_manager_view_json_button,
         ):
             button.show()
 
@@ -248,16 +234,27 @@ class TaskManagerPage(QWidget):
     # ------------------------------------------------------------------ 提示
 
     def show_copy_feedback(self, message: str) -> None:
-        """在"获取包名"按钮下方显示 3 秒提示。"""
+        """显示"已复制包名"成功胶囊。"""
 
-        position = self.task_manager_copy_package_button.mapToGlobal(
-            QPoint(0, self.task_manager_copy_package_button.height() + 6)
+        if self._feedback_capsule is not None:
+            self._feedback_capsule.close()
+        capsule = CapsuleToast(
+            self, "success", f"已复制包名：{message}", duration=COPY_FEEDBACK_MS
         )
-        QToolTip.showText(position, message, self.task_manager_copy_package_button)
-        self._feedback_timer.start(COPY_FEEDBACK_MS)
+        self._feedback_capsule = capsule
+        capsule.show_timed()
+        QTimer.singleShot(
+            COPY_FEEDBACK_MS + 100, lambda: self._clear_feedback_capsule(capsule)
+        )
 
     def hide_copy_feedback(self) -> None:
-        QToolTip.hideText()
+        if self._feedback_capsule is not None:
+            self._feedback_capsule.close()
+            self._feedback_capsule = None
+
+    def _clear_feedback_capsule(self, capsule: CapsuleToast) -> None:
+        if self._feedback_capsule is capsule:
+            self._feedback_capsule = None
 
     def shutdown(self) -> None:
         if self.widget is not None:
@@ -325,81 +322,83 @@ class _EntryListPanel:
     on_empty: Callable[[], None]  # 列表为空且无选中时的兜底
 
 
-class _TaskToast(QFrame):
-    """任务管理页短暂错误提示用的非模态通知。
+# 胶囊提示：成功/失败两态共用几何与排版，只换语义色（Refactoring UI 5.7）。
+# 圆角必须与 border 写在同一条规则里：Qt QSS 在单独规则里给 border 时，
+# 不会用另一条规则的 border-radius 裁切背景，否则会显示成方角。
+_CAPSULE_TOAST_QSS = f"""
+QFrame#capsuleToast[tone="success"] {{
+    background: {_t.BRAND_TINT_SOFT};
+    border: 1px solid {_t.BRAND_LINE};
+    border-radius: 18px;
+}}
+QFrame#capsuleToast[tone="error"] {{
+    background: {_t.DANGER_FILL};
+    border: 1px solid {_t.DANGER_LINE};
+    border-radius: 18px;
+}}
+QLabel#capsuleText {{
+    background: transparent;
+    font-size: {_t.FONT_SM}px;
+    font-weight: {_t.WEIGHT_BOLD};
+}}
+QFrame#capsuleToast[tone="success"] QLabel#capsuleText {{
+    color: {_t.BRAND_DEEP};
+}}
+QFrame#capsuleToast[tone="error"] QLabel#capsuleText {{
+    color: {_t.DANGER_TEXT};
+}}
+"""
 
-    实现为**父控件内的浮层子控件**，而不是独立的置顶窗口：
 
-    - 独立窗口（``Qt.Tool`` + ``FramelessWindowHint``）必须开
-      ``WA_TranslucentBackground`` 才能有圆角，但那样 QLabel 会自带不透明
-      底色、与手绘的圆角矩形打架，还会在圆角处留下锯齿和黑边。
-    - 作为子控件则完全由 QSS 绘制（背景/边框/圆角/内边距一处定义），
-      不需要 ``paintEvent``，也不会出现文字底色与提示框底色不一致。
+class CapsuleToast(QFrame):
+    """短暂提示胶囊：单行文案，数秒后自动消失。
+
+    作为父控件内的浮层子控件，而不是独立置顶窗口：圆角、底色与边框全由
+    QSS 绘制，不需要透明背景标记，也不会有手绘圆角与文字底色互相打架的问题。
+    语义由文案本身表达；错误详情放 tooltip，胶囊保持单行。
     """
 
-    def __init__(self, parent: QWidget, title: str, message: str) -> None:
+    def __init__(
+        self,
+        parent: QWidget,
+        tone: str,
+        text: str,
+        *,
+        detail: str = "",
+        duration: int = COPY_FEEDBACK_MS,
+    ) -> None:
         super().__init__(parent)
-        self.setObjectName("taskToast")
+        self.setObjectName("capsuleToast")
+        self.setProperty("tone", tone)
         self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose, True)
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
-        self.setStyleSheet(
-            f"""
-            QFrame#taskToast {{
-                background: {_t.SURFACE_CARD};
-                border: 1px solid {_t.DANGER_LINE};
-                border-left: 3px solid {_t.DANGER_SOLID};
-                border-radius: {_t.RADIUS_MD}px;
-            }}
-            QLabel#taskToastTitle {{
-                color: {_t.DANGER_TEXT};
-                font-size: {_t.FONT_SM}px;
-                font-weight: {_t.WEIGHT_BOLD};
-                background: transparent;
-            }}
-            QLabel#taskToastMessage {{
-                color: {_t.TEXT};
-                font-size: {_t.FONT_SM}px;
-                background: transparent;
-            }}
-            """
-        )
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(_t.PAD_MD, _t.PAD_SM, _t.PAD_LG, _t.PAD_SM)
+        self.setStyleSheet(_CAPSULE_TOAST_QSS)
+        self.setToolTip(detail)
+        self.setMaximumWidth(520)
+
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(_t.PAD_XS, _t.PAD_XS, _t.PAD_SM, _t.PAD_XS)
         layout.setSpacing(_t.GAP_SM)
 
-        title_label = QLabel(title, self)
-        title_label.setObjectName("taskToastTitle")
-        layout.addWidget(title_label)
-
-        message_label = QLabel(message, self)
-        message_label.setObjectName("taskToastMessage")
-        message_label.setWordWrap(True)
-        # 给文字留出合理换行宽度，避免在词中间折断。
-        message_label.setMinimumWidth(240)
-        message_label.setMaximumWidth(340)
-        layout.addWidget(message_label)
+        label = ElidedLabel(text, self)
+        label.setObjectName("capsuleText")
+        label.setToolTip(detail)
+        layout.addWidget(label)
 
         self.adjustSize()
+        self._duration = duration
 
-    def show_for_five_seconds(self) -> None:
-        self._move_to_parent_corner()
+    def show_timed(self) -> None:
+        """在父控件顶部居中显示，到期自动关闭。"""
+        parent = self.parentWidget()
+        if parent is not None:
+            area = parent.rect()
+            x = area.center().x() - self.width() // 2
+            x = max(area.left() + _t.PAD_MD, min(x, area.right() - self.width()))
+            self.move(x, area.top() + _t.PAD_LG)
         self.show()
         self.raise_()
-        QTimer.singleShot(5000, self.close)
-
-    def _move_to_parent_corner(self) -> None:
-        """居中于所属窗口，并保证不超出窗口边界。"""
-
-        parent = self.parentWidget()
-        if parent is None:
-            return
-        area = parent.rect()
-        x = area.center().x() - self.width() // 2
-        y = area.center().y() - self.height() // 2
-        # 夹到父控件内部，避免窗口很窄时提示被裁掉。
-        x = max(area.left() + _t.PAD_MD, min(x, area.right() - self.width()))
-        y = max(area.top() + _t.PAD_MD, min(y, area.bottom() - self.height()))
-        self.move(x, y)
+        QTimer.singleShot(self._duration, self.close)
 
 
 class TaskManagerWidget(BackgroundTaskOwner, QWidget):
@@ -434,7 +433,7 @@ class TaskManagerWidget(BackgroundTaskOwner, QWidget):
         self._compound_description_buffer = ""
         self._compound_description_present = False
         self._embedded = _EmbeddedNavigator()
-        self._task_toast: _TaskToast | None = None
+        self._task_toast: CapsuleToast | None = None
         self._dirty = False
         self._suspend_dirty = False
         self._active_tab_index = 0
@@ -673,17 +672,6 @@ class TaskManagerWidget(BackgroundTaskOwner, QWidget):
         branch_steps_layout.addWidget(self.embedded_branch_steps_editor)
         self.editor_stack.addWidget(self.embedded_branch_steps_editor_panel)
 
-        self.embedded_json_viewer_panel = QFrame()
-        self.embedded_json_viewer_panel.setObjectName("taskManagerEditorPanel")
-        json_viewer_layout = QVBoxLayout(self.embedded_json_viewer_panel)
-        json_viewer_layout.setContentsMargins(0, 0, 0, 0)
-        json_viewer_layout.setSpacing(0)
-        self.embedded_json_viewer = JsonViewerWidget(
-            self.embedded_json_viewer_panel, data={}
-        )
-        json_viewer_layout.addWidget(self.embedded_json_viewer)
-        self.editor_stack.addWidget(self.embedded_json_viewer_panel)
-
         self.embedded_ui_tree_viewer_panel = QFrame()
         self.embedded_ui_tree_viewer_panel.setObjectName("taskManagerEditorPanel")
         ui_tree_viewer_layout = QVBoxLayout(self.embedded_ui_tree_viewer_panel)
@@ -789,7 +777,6 @@ class TaskManagerWidget(BackgroundTaskOwner, QWidget):
         if current is self.embedded_branch_steps_editor_panel:
             return "embedded_branch"
         if current in (
-            self.embedded_json_viewer_panel,
             self.embedded_ui_tree_viewer_panel,
             self.embedded_run_viewer_panel,
         ):
@@ -845,6 +832,9 @@ class TaskManagerWidget(BackgroundTaskOwner, QWidget):
             if context == "embedded_branch"
             else False
         )
+        # 最外层（任务/复合任务列表）这个按钮是"新建"，进入动作/步骤层
+        # 才是"添加"；文案随层级切换，与实际操作保持一致。
+        self.add_button.setText("新建" if base_context else "添加")
         for button in (self.add_button, self.copy_button, self.delete_button):
             button.setVisible(base_context or action_context)
         self.run_action_button.setVisible(action_context)
@@ -1519,15 +1509,6 @@ class TaskManagerWidget(BackgroundTaskOwner, QWidget):
             data["description"] = self._compound_description_buffer
         return self._save_compound(data, previous_name=self._compound_state.selected)
 
-    def _view_compound_json(self) -> None:
-        data = {
-            "name": self.compound_name_edit.text().strip(),
-            "steps": deep_copy(self._steps_buffer),
-        }
-        self.embedded_json_viewer.load_data(data)
-        self._embedded.previous_panel = self.editor_stack.currentWidget()
-        self.editor_stack.setCurrentWidget(self.embedded_json_viewer_panel)
-
     def _load_compound_editor(self, data: dict[str, Any]) -> None:
         self._compound_state.creating = False
         self._suspend_dirty = True
@@ -1883,7 +1864,6 @@ class TaskManagerWidget(BackgroundTaskOwner, QWidget):
             self._leave_embedded_editor()
             return True
         if current in {
-            self.embedded_json_viewer_panel,
             self.embedded_ui_tree_viewer_panel,
             self.embedded_run_viewer_panel,
         }:
@@ -2226,17 +2206,6 @@ class TaskManagerWidget(BackgroundTaskOwner, QWidget):
             task_name,
         )
 
-    def _view_task_json(self) -> None:
-        data = {
-            "id": self.task_id_edit.text().strip(),
-            "name": self.task_name_edit.text().strip(),
-            "package": self.task_package_edit.text().strip(),
-            "actions": deep_copy(self._actions_buffer),
-        }
-        self.embedded_json_viewer.load_data(data)
-        self._embedded.previous_panel = self.editor_stack.currentWidget()
-        self.editor_stack.setCurrentWidget(self.embedded_json_viewer_panel)
-
     def _on_dump_tree_clicked(self) -> None:
         self._dump_ui_tree()
 
@@ -2258,12 +2227,6 @@ class TaskManagerWidget(BackgroundTaskOwner, QWidget):
     def _apply_copied_package(self, package: object) -> None:
         QGuiApplication.clipboard().setText(str(package))
         self.feedback_requested.emit(str(package))
-
-    def _on_view_json_clicked(self) -> None:
-        if self.left_tabs.currentIndex() == 0:
-            self._view_task_json()
-        else:
-            self._view_compound_json()
 
     def _dump_ui_tree(self) -> None:
         if self._ui_tree_thread is not None and self._ui_tree_thread.isRunning():
@@ -2311,17 +2274,18 @@ class TaskManagerWidget(BackgroundTaskOwner, QWidget):
         self.wait_background_tasks(30000)
 
     def _show_timed_warning(self, title: str, message: str) -> None:
-        """显示一条五秒后自动消失的非模态通知。"""
+        """显示一条数秒后自动消失的错误胶囊。"""
 
         if self._task_toast is not None:
             self._task_toast.close()
-            self._task_toast = None
-        popup = _TaskToast(self, title, message)
+        popup = CapsuleToast(self, "error", title, detail=message)
         self._task_toast = popup
-        popup.show_for_five_seconds()
-        QTimer.singleShot(5000, lambda: self._clear_task_toast(popup))
+        popup.show_timed()
+        QTimer.singleShot(
+            COPY_FEEDBACK_MS + 100, lambda: self._clear_task_toast(popup)
+        )
 
-    def _clear_task_toast(self, popup: _TaskToast) -> None:
+    def _clear_task_toast(self, popup: CapsuleToast) -> None:
         if self._task_toast is popup:
             self._task_toast = None
 

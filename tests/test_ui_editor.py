@@ -9,7 +9,7 @@ from free_app.core.models import RunResult, RunStatus
 from free_app.device.ui_tree import UiSnapshot
 from free_app.ui.action_editor import ActionEditorWidget, ActionListEditorWidget
 from free_app.ui.message_box import QMessageBox, confirm
-from free_app.ui.viewers import JsonViewerWidget, RunViewerWidget, UiTreeDumpWidget
+from free_app.ui.viewers import RunViewerWidget, UiTreeDumpWidget
 from free_app.ui.widgets import ElidedLabel, ExecutionCountComboBox, SettingsComboBox
 from PySide6.QtWidgets import QApplication, QWidget
 
@@ -105,13 +105,6 @@ class ViewerTests(unittest.TestCase):
         patcher = patch("free_app.ui.viewers.QMessageBox")
         patcher.start()
         self.addCleanup(patcher.stop)
-
-    def test_json_viewer_renders_loaded_data(self) -> None:
-        viewer = JsonViewerWidget(None, {"a": 1})
-        self.addCleanup(viewer.deleteLater)
-        self.assertIn("a", viewer.editor.toPlainText())
-        viewer.load_data([1, 2])
-        self.assertIn("1", viewer.editor.toPlainText())
 
     def test_run_viewer_tracks_status_and_logs(self) -> None:
         viewer = RunViewerWidget()
