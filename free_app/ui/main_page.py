@@ -236,7 +236,9 @@ class MainPage(QWidget):
         self.device_label.setObjectName("deviceBadge")
         self.device_label.setProperty("state", "checking")
         self.device_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.device_label.setFixedSize(216, 40)
+        # 高度固定与按钮行对齐；宽度随状态文字自适应，
+        # 否则长地址（如 127.0.0.1:16416）会被截成省略号。
+        self.device_label.setFixedHeight(40)
 
         layout.addWidget(brand)
         layout.addWidget(title_widget)
@@ -245,9 +247,9 @@ class MainPage(QWidget):
         action_bar = QFrame()
         action_bar.setObjectName("mainActionBar")
         action_bar.setLayout(self._build_action_bar())
-        # 固定总宽度，让头部的前导弹性区吸收"刷新"到
-        # "刷新中…"的宽度增长，避免挤压按钮。
-        action_bar.setFixedSize(640, 50)
+        # 只固定高度；宽度交给按钮内容决定。此前写死 640px，
+        # 窄窗口下整条被挤出右边界，最右的设置图标只剩一半。
+        action_bar.setFixedHeight(50)
         layout.addWidget(action_bar)
         return layout
 
@@ -342,7 +344,6 @@ class MainPage(QWidget):
                 font-size: {_t.FONT_XS}px;
             }}
             QLabel#deviceBadge {{
-                min-width: 190px;
                 padding: {_t.PAD_XS}px {_t.PAD_SM}px;
                 border-radius: {_t.RADIUS_MD}px;
                 font-weight: {_t.WEIGHT_BOLD};

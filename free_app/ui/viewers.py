@@ -46,6 +46,11 @@ from free_app.ui.common import (
 )
 from free_app.ui.theme import BUTTON_SECONDARY
 
+# 搜索框宽度范围：靠左放置、只占搜索行一小段；
+# 中间 stretch 吸收剩余空间，让右侧工具按钮保持右对齐。
+UI_TREE_SEARCH_MIN_WIDTH = 200
+UI_TREE_SEARCH_MAX_WIDTH = 260
+
 # 三个查看器共用同一套面板样式。
 PANEL_QSS = (
     "\n"
@@ -249,15 +254,18 @@ class UiTreeDumpWidget(QWidget):
         search_row.setSpacing(8)
         self.search_edit = QLineEdit()
         self.search_edit.setPlaceholderText("搜索文本或 resource-id…")
+        self.search_edit.setMinimumWidth(UI_TREE_SEARCH_MIN_WIDTH)
+        self.search_edit.setMaximumWidth(UI_TREE_SEARCH_MAX_WIDTH)
         self.search_edit.textChanged.connect(self._schedule_filter)
         self.search_edit.setContextMenuPolicy(Qt.ContextMenuPolicy.NoContextMenu)
-        search_row.addWidget(self.search_edit, 1)
+        search_row.addWidget(self.search_edit)
+        search_row.addStretch(1)
         self.search_mode_combo = SettingsComboBox()
         self.search_mode_combo.addItem("模糊", "fuzzy")
         self.search_mode_combo.addItem("精确", "exact")
         self.search_mode_combo.setCurrentIndex(self.search_mode_combo.findData("fuzzy"))
         self.search_mode_combo.currentIndexChanged.connect(self._schedule_filter)
-        self.search_mode_combo.setFixedWidth(88)
+        # 按 sizeHint 决定宽度；固定 88px 会把「模糊 / 精确」截成半个字。
         search_row.addWidget(self.search_mode_combo)
         # 输入防抖：逐键过滤会对数百个节点逐个 setHidden（每个都触发重排），
         # 停顿 200ms 后才真正执行。
@@ -273,8 +281,9 @@ class UiTreeDumpWidget(QWidget):
         self.insert_mode_combo.addItem("ID", "resource_id")
         self.insert_mode_combo.addItem("文本", "text")
         search_row.addWidget(self.insert_mode_combo)
+        # 文案比默认工具按钮宽，交给 sizeHint 决定宽度，避免末字被裁掉。
         self.insert_button = secondary_button(
-            "插入点击动作", object_name=BUTTON_SECONDARY
+            "插入点击动作", width=None, object_name=BUTTON_SECONDARY
         )
         self.insert_button.clicked.connect(self._insert_click)
         search_row.addWidget(self.insert_button)
