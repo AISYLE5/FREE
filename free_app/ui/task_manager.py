@@ -434,6 +434,11 @@ class TaskManagerWidget(BackgroundTaskOwner, QWidget):
         self._dirty = False
         self._suspend_dirty = False
         self._active_tab_index = 0
+        # 字段/动作改动后延迟落盘，避免每次按键都写文件或打断输入焦点。
+        self._autosave_timer = QTimer(self)
+        self._autosave_timer.setSingleShot(True)
+        self._autosave_timer.setInterval(600)
+        self._autosave_timer.timeout.connect(self._autosave)
         self._build_ui()
         self._task_panel = _EntryListPanel(
             list_widget=self.task_list,
@@ -719,27 +724,24 @@ class TaskManagerWidget(BackgroundTaskOwner, QWidget):
         self.delete_button.clicked.connect(self._delete_current)
         self.run_action_button = secondary_button("运行", width=None)
         self.run_action_button.clicked.connect(self._run_current)
-        self.cancel_button = secondary_button("取消", object_name=BUTTON_NEUTRAL)
-        self.cancel_button.clicked.connect(self._cancel_current_editor)
         for button in (
             self.add_button,
             self.copy_button,
             self.delete_button,
             self.run_action_button,
-            self.cancel_button,
         ):
             button.setFixedWidth(78)
             button.setMinimumHeight(ROW_BUTTON_HEIGHT)
             button.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
             operation_layout.addWidget(button)
         operation_layout.addStretch(1)
-        self.dirty_label = QLabel("未保存")
-        self.dirty_label.setObjectName("taskManagerDirtyLabel")
-        operation_layout.addWidget(self.dirty_label)
-        self.save_button = primary_button("保存")
-        self.save_button.setMinimumHeight(ROW_BUTTON_HEIGHT)
-        self.save_button.clicked.connect(self._save_current)
-        operation_layout.addWidget(self.save_button)
+        # 内嵌动作/步骤层的提交按钮，固定在右下角，宽度与上面一排按钮一致。
+        self.confirm_button = primary_button("确认")
+        self.confirm_button.setFixedWidth(78)
+        self.confirm_button.setMinimumHeight(ROW_BUTTON_HEIGHT)
+        self.confirm_button.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+        self.confirm_button.clicked.connect(self._confirm_current_step)
+        operation_layout.addWidget(self.confirm_button)
         right_layout.addLayout(operation_layout)
         body.addWidget(right_panel, 1)
 
@@ -761,11 +763,35 @@ class TaskManagerWidget(BackgroundTaskOwner, QWidget):
         if self._suspend_dirty:
             return
         self._dirty = True
+        self._autosave_timer.start()
         self._update_operation_bar()
 
     def _set_dirty(self, dirty: bool) -> None:
         self._dirty = bool(dirty)
         self._update_operation_bar()
+
+    def _autosave(self) -> None:
+        """防抖后静默落盘：复用保存流程，但不弹窗、不重建列表、不抢焦点。"""
+        if self._suspend_dirty or not self._dirty:
+            return
+        current = self.editor_stack.currentWidget()
+        # 内嵌编辑层由「确认」按钮提交，不在输入途中自动落盘。
+        if current in (
+            self.embedded_action_editor_panel,
+            self.embedded_branch_steps_editor_panel,
+        ):
+            return
+        target_tab = self.left_tabs.currentIndex()
+        # 自动保存期间屏蔽校验弹窗；校验失败时保存方法会自行返回 False。
+        original_warning = QMessageBox.warning
+        QMessageBox.warning = staticmethod(lambda *args, **kwargs: None)
+        try:
+            if target_tab == 0:
+                self._save_task()
+            else:
+                self._save_compound_from_editor()
+        finally:
+            QMessageBox.warning = original_warning
 
     def _current_operation_context(self) -> str:
         current = self.editor_stack.currentWidget()
@@ -835,20 +861,11 @@ class TaskManagerWidget(BackgroundTaskOwner, QWidget):
         for button in (self.add_button, self.copy_button, self.delete_button):
             button.setVisible(base_context or action_context)
         self.run_action_button.setVisible(action_context)
-        self.cancel_button.setVisible(editing_context)
+        self.confirm_button.setVisible(editing_context)
         self.copy_button.setEnabled(has_selection)
         self.delete_button.setEnabled(has_selection)
         self.run_action_button.setEnabled(has_selection and action_context)
         self.add_button.setEnabled(base_context or action_context)
-        self.save_button.setVisible(True)
-        self.save_button.setEnabled(
-            base_context
-            or editing_context
-            or self._dirty
-            or self._embedded_editor_has_changes()
-        )
-        dirty = self._dirty or self._embedded_editor_has_changes()
-        self.dirty_label.setVisible(dirty)
 
     def _add_current(self) -> None:
         context = self._current_operation_context()
@@ -915,12 +932,22 @@ class TaskManagerWidget(BackgroundTaskOwner, QWidget):
             return self._save_task()
         return self._save_compound_from_editor()
 
-    def _cancel_current_editor(self) -> None:
-        if self.editor_stack.currentWidget() in (
-            self.embedded_action_editor_panel,
-            self.embedded_branch_steps_editor_panel,
-        ):
-            self._leave_embedded_editor()
+    def _confirm_current_step(self) -> None:
+        """确认当前内嵌动作/步骤：提交这一层并返回，父任务交给自动保存。"""
+        current = self.editor_stack.currentWidget()
+        if current is self.embedded_action_editor_panel:
+            data = self.embedded_action_editor.collect()
+            if data is None:
+                return
+            self._on_embedded_editor_saved(data)
+        elif current is self.embedded_branch_steps_editor_panel:
+            self._on_branch_steps_saved(
+                self.embedded_branch_steps_editor.get_steps()
+            )
+        else:
+            return
+        # 提交后标记父级待保存，触发自动落盘。
+        self._mark_dirty()
 
     def _leave_all_embedded_editors(self) -> bool:
         """在列表点击切换上下文前，先逐层退回基础编辑器；用户取消则返回 False。"""

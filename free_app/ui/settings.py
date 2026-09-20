@@ -16,7 +16,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from PySide6.QtCore import QStandardPaths, Qt, Signal, Slot
+from PySide6.QtCore import QStandardPaths, Qt, QTimer, Signal, Slot
 from PySide6.QtWidgets import (
     QDialog,
     QFileDialog,
@@ -78,11 +78,10 @@ from free_app.ui.common import (
     bool_combo,
     confirm_dialog,
     danger_button,
-    dialog_action_row,
     int_row,
     option_card,
-    secondary_button,
     page_header,
+    secondary_button,
     set_bool_combo,
     settings_page,
     settings_row,
@@ -295,6 +294,9 @@ class SettingsDialog(BackgroundTaskOwner, QDialog):
 
     ocr_test_finished = Signal()
 
+    # 字段变动自动落盘后发出，供主窗口同步设置。
+    settings_saved = Signal()
+
     def __init__(
         self,
         settings_path: Path,
@@ -324,12 +326,18 @@ class SettingsDialog(BackgroundTaskOwner, QDialog):
         self._smtp_port_edited = False
         self._mumu_index_loaded: int | None = None
         self._loading_settings = False
+        # 字段变动后延迟落盘，避免每次按键都写文件。
+        self._autosave_timer = QTimer(self)
+        self._autosave_timer.setSingleShot(True)
+        self._autosave_timer.setInterval(600)
+        self._autosave_timer.timeout.connect(self._autosave)
         self._init_background_tasks()
         self.completion_panel = CompletionPanel(
             self.settings_path, lambda: self.tasks, self
         )
         self._build_ui()
         self._load_setting_values()
+        self._wire_autosave_signals()
         self.ocr_panel.refresh_values()
         self.completion_panel.refresh_rows()
 
@@ -381,11 +389,6 @@ class SettingsDialog(BackgroundTaskOwner, QDialog):
 
         root.addLayout(content_row, 1)
 
-        footer = QFrame()
-        footer.setObjectName("settingsFooter")
-        # 底栏「取消 / 保存」的布局与按钮统一由 ui_common 提供。
-        dialog_action_row(footer, self.reject, self._save)
-        root.addWidget(footer)
         self.setStyleSheet(self._style_sheet())
         self.ocr_panel.relayout()
 
@@ -596,6 +599,53 @@ class SettingsDialog(BackgroundTaskOwner, QDialog):
             self._refresh_mumu_instances()
         finally:
             self._loading_settings = False
+
+    def _wire_autosave_signals(self) -> None:
+        """给所有可编辑控件挂接变动信号，触发防抖自动保存。"""
+        combos = [
+            self.close_mumu_after_run,
+            self.close_mumu_app_after_run,
+            self.auto_start_mumu,
+            self.cleanup_mode_combo,
+            self.mumu_vm_index_combo,
+            self.email_enabled,
+            self.smtp_security,
+        ]
+        edits = [
+            self.max_log_files_edit,
+            self.max_screenshot_files_edit,
+            self.mumu_directory_edit,
+            self.smtp_host,
+            self.smtp_port,
+            self.smtp_username,
+            self.smtp_password,
+            self.recipients,
+            self.subject_prefix,
+            self.smtp_timeout_seconds,
+        ]
+        for combo in combos:
+            combo.currentIndexChanged.connect(self._on_field_changed)
+        for edit in edits:
+            edit.textChanged.connect(self._on_field_changed)
+        for combo in self.completion_panel.execution_combos.values():
+            combo.currentIndexChanged.connect(self._on_field_changed)
+        for radio in self.ocr_panel.model_radios.values():
+            radio.toggled.connect(self._on_field_changed)
+
+    def _on_field_changed(self, *_args: Any) -> None:
+        if self._loading_settings:
+            return
+        self._autosave_timer.start()
+
+    def _autosave(self) -> None:
+        """防抖后静默落盘并通知主窗口，不关闭设置页。"""
+        original_warning = QMessageBox.warning
+        QMessageBox.warning = staticmethod(lambda *args, **kwargs: None)
+        try:
+            self._persist()
+        finally:
+            QMessageBox.warning = original_warning
+        self.settings_saved.emit()
 
     def _sync_security_port(self, _index: int) -> None:
         """切换安全方式且端口未被用户编辑（为空或仍是标准端口）时，填入对应的标准端口。"""
@@ -834,7 +884,8 @@ class SettingsDialog(BackgroundTaskOwner, QDialog):
         else:
             QMessageBox.warning(self, "发送失败", "\n".join(logs) or "邮件配置不完整。")
 
-    def _save(self) -> None:
+    def _persist(self) -> None:
+        """把当前控件取值落盘；不关闭对话框、不弹成功提示。"""
         collected = self._collect_settings()
         try:
             # 绑定表负责读也负责写：顶层字段直接由表驱动，特殊字段单独补充。
@@ -875,6 +926,10 @@ class SettingsDialog(BackgroundTaskOwner, QDialog):
         except (OSError, ValueError, TypeError) as exc:
             QMessageBox.warning(self, "保存失败", str(exc))
             return
+
+    def _save(self) -> None:
+        """手动保存入口（测试与兼容用）：落盘后关闭对话框。"""
+        self._persist()
         self.accept()
 
     @staticmethod
@@ -987,9 +1042,6 @@ class SettingsDialog(BackgroundTaskOwner, QDialog):
             "            }\n"
             "            QFormLayout QLabel {\n"
             f"                color: {_t.TEXT_LABEL};\n"
-            "            }\n"
-            "            QFrame#settingsFooter {\n"
-            f"                border-top: 1px solid {_t.BORDER};\n"
             "            }\n"
             "            QRadioButton#settingsModelRadio {\n"
             f"                color: {_t.TEXT_LABEL};\n"

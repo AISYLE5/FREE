@@ -1014,6 +1014,7 @@ class MainWindow(QMainWindow):
             )
 
             dialog.accepted.connect(self._on_settings_saved)
+            dialog.settings_saved.connect(self._on_settings_autosaved)
 
             dialog.rejected.connect(self._on_settings_back)
 
@@ -1027,6 +1028,11 @@ class MainWindow(QMainWindow):
 
         if self._settings_widget is not None:
             self._settings_widget.reject()
+
+    def _on_settings_autosaved(self) -> None:
+        self.settings = load_settings(self.settings_path)
+        self._resync_tasks_and_ui(popup=False)
+        self._update_subtitle()
 
     def _on_settings_saved(self) -> None:
 
