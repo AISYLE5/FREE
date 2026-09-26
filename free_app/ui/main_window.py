@@ -18,13 +18,19 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, cast
 
-from PySide6.QtCore import Qt, QThread, QTimer, Slot
+from PySide6.QtCore import QEvent, Qt, QThread, QTimer, Slot
 from PySide6.QtGui import QCloseEvent
 from PySide6.QtWidgets import (
     QApplication,
+    QComboBox,
+    QLineEdit,
     QMainWindow,
+    QPlainTextEdit,
+    QSpinBox,
     QStackedWidget,
     QStatusBar,
+    QTextEdit,
+    QWidget,
 )
 
 import free_app.ui.theme as _t
@@ -79,6 +85,11 @@ class MainWindow(QMainWindow):
     def __init__(self, base_directory: Path):
 
         super().__init__()
+
+        # 点击非输入控件时清除焦点，撤掉输入框残留的高亮边框。
+        app = QApplication.instance()
+        if app is not None:
+            app.installEventFilter(self)
 
         self.base_directory = base_directory
 
@@ -1051,6 +1062,22 @@ class MainWindow(QMainWindow):
     def _on_settings_back(self) -> None:
 
         self.pages.setCurrentWidget(self.main_page)
+
+    def eventFilter(self, watched: object, event: object) -> bool:
+        """点击输入控件之外时清除焦点，撤掉输入框的选中高亮。"""
+
+        if (
+            isinstance(event, QEvent)
+            and event.type() == QEvent.Type.MouseButtonPress
+            and isinstance(watched, QWidget)
+            and not isinstance(
+                watched, (QLineEdit, QTextEdit, QPlainTextEdit, QSpinBox, QComboBox)
+            )
+        ):
+            focus = QApplication.focusWidget()
+            if focus is not None:
+                focus.clearFocus()
+        return super().eventFilter(watched, event)
 
     # -------------------------------------------------------- 任务管理页面
 
