@@ -13,6 +13,7 @@ from PySide6.QtGui import (
     QIcon,
     QPainter,
     QPainterPath,
+    QPen,
     QPixmap,
 )
 from PySide6.QtWidgets import (
@@ -35,7 +36,6 @@ from free_app.device.adb import AdbClient
 from free_app.device.mumu import MuMuError
 from free_app.ui.common import (
     MAIN_ACTION_BUTTON_WIDTH,
-    MAIN_ICON_BUTTON_WIDTH,
     PAGE_BASE_QSS,
     refresh_style,
     secondary_button,
@@ -76,10 +76,17 @@ def build_app_icon() -> QIcon:
 
 
 def build_settings_icon() -> QIcon:
-    """程序化绘制齿轮图标：梯形齿 + 中心圆孔，不依赖字体字形。"""
+    """程序化绘制齿轮图标：描边轮廓 + 中心圆环，不依赖字体字形。
+
+    参照线性图标的画法：整条轮廓用圆角粗描边，齿顶平直、齿根用圆角转折，
+    中心另画一个圆环。描边路径取线宽中心线，所以半径要内缩半个线宽，
+    否则边缘会被位图边界裁掉。
+    """
     import math
 
-    def point(cx: float, cy: float, radius: float, degrees: float) -> tuple[float, float]:
+    def point(
+        cx: float, cy: float, radius: float, degrees: float
+    ) -> tuple[float, float]:
         rad = math.radians(degrees)
         return cx + math.cos(rad) * radius, cy + math.sin(rad) * radius
 
@@ -91,43 +98,57 @@ def build_settings_icon() -> QIcon:
         pixmap.fill(Qt.GlobalColor.transparent)
         painter = QPainter(pixmap)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        painter.setPen(Qt.PenStyle.NoPen)
 
         center = size / 2.0
-        r_tip = size * 0.44
-        r_root = size * 0.32
-        r_hole = size * 0.13
-        root_half = step * 0.34
-        tip_half = step * 0.18
+        # 线宽随尺寸缩放，小图标保持 1.6px 下限以免糊成实心块。
+        stroke = max(1.6, size * 0.085)
+        inset = stroke / 2.0 + size * 0.015
+        r_tip = center - inset
+        # 齿根只比齿顶浅一档：齿看起来厚实，不像花瓣。
+        r_root = r_tip * 0.78
+        r_ring = r_tip * 0.33
+
+        # 齿顶宽、齿侧短、齿根窄，接近常见线性图标的方块齿。
+        tip_half = step * 0.205
+        side = step * 0.155
+        root_gap = step - 2 * tip_half - 2 * side
+
+        pen = QPen(QColor(_t.TEXT_LABEL))
+        pen.setWidthF(stroke)
+        pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+        pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+        painter.setPen(pen)
+        painter.setBrush(Qt.BrushStyle.NoBrush)
 
         path = QPainterPath()
         for i in range(teeth):
             angle = i * step
-            x, y = point(center, center, r_root, angle - root_half)
-            if i == 0:
-                path.moveTo(x, y)
-            else:
-                path.lineTo(x, y)
-            # 梯形齿：齿顶比齿根窄。
-            x, y = point(center, center, r_tip, angle - tip_half)
-            path.lineTo(x, y)
-            x, y = point(center, center, r_tip, angle + tip_half)
-            path.lineTo(x, y)
-            x, y = point(center, center, r_root, angle + root_half)
-            path.lineTo(x, y)
-            # 齿根圆弧：细分六点，平滑过渡到下一个齿。
-            next_root = (i + 1) * step - root_half
-            for seg in range(1, 7):
-                a = angle + root_half + (next_root - angle - root_half) * seg / 6
-                x, y = point(center, center, r_root, a)
-                path.lineTo(x, y)
+            a0 = angle - tip_half
+            a1 = angle + tip_half
+            a2 = a1 + side
+            a3 = a2 + root_gap
+            a4 = a3 + side
+            for j, (radius, deg) in enumerate(
+                (
+                    (r_tip, a0),
+                    (r_tip, a1),
+                    (r_root, a2),
+                    (r_root, a3),
+                    (r_tip, a4),
+                )
+            ):
+                x, y = point(center, center, radius, deg)
+                if i == 0 and j == 0:
+                    path.moveTo(x, y)
+                else:
+                    path.lineTo(x, y)
         path.closeSubpath()
-        # OddEvenFill 下这条子路径会把中心挖空。
-        path.addEllipse(
-            QRectF(center - r_hole, center - r_hole, r_hole * 2, r_hole * 2)
-        )
+        painter.drawPath(path)
 
-        painter.fillPath(path, QColor(_t.TEXT_LABEL))
+        # 中心圆环：与外轮廓同一支画笔。
+        painter.drawEllipse(
+            QRectF(center - r_ring, center - r_ring, r_ring * 2, r_ring * 2)
+        )
         painter.end()
         icon.addPixmap(pixmap)
     return icon
@@ -349,7 +370,11 @@ class MainPage(QWidget):
         # 用自绘图标而非 ⚙ 字符：符号字体在部分环境下缺字，
         # 会渲染成方框。宽度固定，高度交给样式表。
         self.settings_button.setIcon(build_settings_icon())
-        self.settings_button.setFixedWidth(MAIN_ICON_BUTTON_WIDTH)
+        # 与同排文字按钮等高（42px）的正方形按钮：宽高一起锁死，
+        # 否则 QToolButton 会按样式表的 min-width 撑成竖长条。
+        self.settings_button.setFixedSize(40, 40)
+        # QToolButton 默认按样式表的 16px 取图标，齿轮会显得很小。
+        self.settings_button.setIconSize(QSize(24, 24))
         self.settings_button.clicked.connect(self.settings_requested.emit)
 
         layout.addWidget(self.task_manager_button)
@@ -427,8 +452,10 @@ class MainPage(QWidget):
                 border: 1px solid {_t.DANGER_LINE};
             }}
             QToolButton#settingsButton {{
-                min-width: {_t.BUTTON_WIDTH_ICON}px;
-                max-width: {_t.BUTTON_WIDTH_ICON}px;
+                min-width: 40px;
+                max-width: 40px;
+                min-height: 40px;
+                max-height: 40px;
                 padding: 0;
                 color: {_t.TEXT_LABEL};
                 background: {_t.SURFACE_CARD};

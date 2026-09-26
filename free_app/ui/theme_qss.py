@@ -153,19 +153,20 @@ _STATE_QSS = (
     "            }\n"
 )
 
-# 次要按钮：浅绿，最常用的默认外观。
+# 次要按钮：白底 + 中性边框，最常用的默认外观。
+# 白底让按钮在同为浅色的页头上不抢注意力，悬停时才透出品牌绿。
 _SECONDARY_QSS = (
     f"            QPushButton#{BUTTON_SECONDARY} {{\n"
     f"                color: {_t.BRAND_DEEP};\n"
-    f"                background: {_t.BRAND_TINT_SOFT};\n"
-    f"                border: 1px solid {_t.BRAND_LINE};\n"
+    f"                background: {_t.SURFACE_CARD};\n"
+    f"                border: 1px solid {_t.BORDER};\n"
     "            }\n"
     f"            QPushButton#{BUTTON_SECONDARY}:hover {{\n"
-    f"                background: {_t.BRAND_TINT};\n"
+    f"                background: {_t.BRAND_TINT_SOFT};\n"
     f"                border-color: {_t.BRAND_LINE};\n"
     "            }\n"
     f"            QPushButton#{BUTTON_SECONDARY}:pressed {{\n"
-    f"                background: {_t.BRAND_TINT_STRONG};\n"
+    f"                background: {_t.BRAND_TINT};\n"
     f"                border-color: {_t.BRAND_LINE};\n"
     "            }\n"
     # 可切换的次要按钮：选中时实心主色（原「显示坐标」工具按钮）。
@@ -197,11 +198,12 @@ _PRIMARY_QSS = (
     "            }\n"
 )
 
-# 中性按钮：浅灰，用于取消 / 返回这类"退出"语义。
+# 中性按钮：白底，用于取消 / 返回这类"退出"语义。
+# 与次要按钮同为白底，页头里两种角色的按钮不会一深一浅。
 _NEUTRAL_QSS = (
     f"            QPushButton#{BUTTON_NEUTRAL} {{\n"
     f"                color: {_t.TEXT_LABEL};\n"
-    f"                background: {_t.SURFACE_PAGE};\n"
+    f"                background: {_t.SURFACE_CARD};\n"
     f"                border: 1px solid {_t.BORDER};\n"
     "            }\n"
     f"            QPushButton#{BUTTON_NEUTRAL}:hover {{\n"
