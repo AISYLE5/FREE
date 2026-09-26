@@ -493,8 +493,9 @@ class TaskManagerWidget(BackgroundTaskOwner, QWidget):
         self.left_tabs.tabBar().setExpanding(True)
         # 禁止 tab 文字被省略；QTabBar 默认会 elide 中文标签。
         self.left_tabs.tabBar().setElideMode(Qt.TextElideMode.ElideNone)
-        # 预留下拉宽度，使分段条铺满左面板（280 - 左右边距 28）。
-        self.left_tabs.tabBar().setMinimumWidth(PANEL_LEFT_WIDTH - 28)
+        # 分段条铺满 QTabWidget 的内容宽度（左面板 280 − 内边距 14×2 − 边框）。
+        # 取值须略小于容器宽度，否则 tabBar 会溢出压住右侧的字段标签。
+        self.left_tabs.tabBar().setMinimumWidth(PANEL_LEFT_WIDTH - 30)
 
         task_tab = QWidget()
         task_tab_layout = QVBoxLayout(task_tab)
@@ -798,6 +799,20 @@ class TaskManagerWidget(BackgroundTaskOwner, QWidget):
         finally:
             QMessageBox.warning = original_warning
 
+    def _autosave_now(self, tab_index: int | None = None) -> None:
+        """立即落盘（不等防抖）：切换上下文前调用，避免修改丢失。"""
+        self._autosave_timer.stop()
+        target_tab = self.left_tabs.currentIndex() if tab_index is None else tab_index
+        original_warning = QMessageBox.warning
+        QMessageBox.warning = staticmethod(lambda *args, **kwargs: None)
+        try:
+            if target_tab == 0:
+                self._save_task()
+            else:
+                self._save_compound_from_editor()
+        finally:
+            QMessageBox.warning = original_warning
+
     def _current_operation_context(self) -> str:
         current = self.editor_stack.currentWidget()
         if current is self.embedded_action_editor_panel:
@@ -965,68 +980,20 @@ class TaskManagerWidget(BackgroundTaskOwner, QWidget):
                 return False
         return True
 
-    def _ask_unsaved_changes(self, _operation: str) -> str:
-        """询问是否在继续之前放弃当前修改。"""
-
-        message_box = QMessageBox(self)
-        message_box.setWindowTitle("未保存的修改")
-        message_box.setText("当前内容尚未保存，确定放弃更改吗？")
-        # Qt 在 Windows 上按角色排列消息框按钮。使用下面的角色，
-        # 使可见顺序明确为：取消（左）、确认（右）。
-        cancel_button = message_box.addButton("取消", QMessageBox.ButtonRole.AcceptRole)
-        confirm_button = message_box.addButton(
-            "确认", QMessageBox.ButtonRole.DestructiveRole
-        )
-        cancel_button.setObjectName("messageBoxAction")
-        confirm_button.setObjectName("messageBoxAction")
-        confirm_button.setDefault(True)
-        message_box.setEscapeButton(cancel_button)
-        message_box.setStyleSheet(_theme_qss.MESSAGE_BOX_QSS)
-        message_box.exec()
-        clicked_button = message_box.clickedButton()
-        if clicked_button == confirm_button:
-            return "discard"
-        return "cancel"
-
     def _resolve_unsaved_changes(
         self, operation: str, tab_index: int | None = None
     ) -> bool:
-        """在切换上下文前处理外层编辑器的未保存修改；用户取消则返回 False。"""
+        """切换上下文前把待保存的修改静默落盘。
 
+        编辑内容由自动保存负责，这里不再询问用户：有未落盘的改动就先写盘，
+        然后照常切换。返回值保留为 bool 以兼容既有调用点。
+        """
+
+        del operation
         if not self._dirty and not self._embedded_editor_has_changes():
             return True
-        choice = self._ask_unsaved_changes(operation)
-        if choice == "save":
-            return self._save_current(tab_index)
-        if choice == "discard":
-            self._discard_current_changes(tab_index)
-            return True
-        return False
-
-    def _discard_current_changes(self, tab_index: int | None = None) -> None:
-        target_tab = self.left_tabs.currentIndex() if tab_index is None else tab_index
-        self._dirty = False
-        if target_tab == 0:
-            task_id = self._task_state.selected
-            if task_id in self._task_state.unsaved:
-                self._tasks.pop(str(task_id), None)
-                self._task_state.unsaved.discard(str(task_id))
-                self._refresh_task_list()
-            elif task_id and task_id in self._tasks:
-                self._load_task_editor(self._tasks[task_id])
-            else:
-                self._clear_editor()
-        else:
-            name = self._compound_state.selected
-            if name in self._compound_state.unsaved:
-                self._compound_state.unsaved.discard(str(name))
-                self._clear_compound_editor()
-                self._refresh_compound_list()
-            elif name and name in self._compound_library:
-                self._load_compound_editor(self._compound_library[name])
-            else:
-                self._clear_compound_editor()
-        self._update_operation_bar()
+        self._autosave_now(tab_index)
+        return True
 
     # 数据
 
@@ -1840,44 +1807,32 @@ class TaskManagerWidget(BackgroundTaskOwner, QWidget):
         return True
 
     def _leave_embedded_editor(self) -> bool:
-        """处理未保存修改后退出一层内嵌编辑；用户取消则返回 False。"""
+        """退出一层内嵌编辑：有改动就静默提交，无改动直接返回。"""
 
         current = self.editor_stack.currentWidget()
         if current is self.embedded_branch_steps_editor_panel:
-            changed = self._embedded_editor_has_changes()
-            if changed:
-                choice = self._ask_unsaved_changes("离开步骤编辑")
-                if choice == "save":
-                    self._on_branch_steps_saved(
-                        self.embedded_branch_steps_editor.get_steps()
-                    )
-                elif choice == "discard":
-                    self._on_branch_steps_cancelled()
-                else:
-                    return False
+            if self._embedded_editor_has_changes():
+                self._on_branch_steps_saved(
+                    self.embedded_branch_steps_editor.get_steps()
+                )
             else:
                 self._on_branch_steps_cancelled()
             return True
         if current is self.embedded_action_editor_panel:
-            changed = self._embedded_editor_has_changes()
-            if changed:
-                choice = self._ask_unsaved_changes("离开动作编辑")
-                if choice == "save":
-                    data = self.embedded_action_editor.collect()
-                    if data is None:
-                        return False
-                    self._on_embedded_editor_saved(data)
-                elif choice == "discard":
-                    self._on_embedded_editor_cancelled()
-                else:
+            if self._embedded_editor_has_changes():
+                data = self.embedded_action_editor.collect()
+                if data is None:
+                    # 校验失败时保留在当前层，让用户看到并修正错误。
                     return False
+                self._on_embedded_editor_saved(data)
             else:
                 self._on_embedded_editor_cancelled()
             return True
         return False
 
     def has_unsaved_changes(self) -> bool:
-        return self._dirty or self._embedded_editor_has_changes()
+        """编辑内容由自动保存负责，退出时无需再拦截确认。"""
+        return False
 
     def go_back(self) -> bool:
         """返回上一层级，同时保护未保存的编辑内容。

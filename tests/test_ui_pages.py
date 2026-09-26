@@ -237,12 +237,13 @@ class TaskManagerPageTests(PageTestCase):
         page = self.make_page()
         self.assertFalse(page.go_back())
 
-    def test_unsaved_changes_are_detected(self) -> None:
+    def test_edits_do_not_leave_unsaved_state(self) -> None:
+        # 编辑由自动保存落盘，因此不存在"未保存"状态需要拦截退出。
         page = self.make_page()
         page.preload()
         self.assertFalse(page.widget.has_unsaved_changes())
         page.widget.task_name_edit.setText("changed")
-        self.assertTrue(page.widget.has_unsaved_changes())
+        self.assertFalse(page.widget.has_unsaved_changes())
 
     def test_saving_a_task_emits_tasks_changed(self) -> None:
         page = self.make_page()
