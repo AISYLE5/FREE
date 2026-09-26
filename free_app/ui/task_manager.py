@@ -489,7 +489,12 @@ class TaskManagerWidget(BackgroundTaskOwner, QWidget):
 
         self.left_tabs = QTabWidget()
         self.left_tabs.setObjectName("taskManagerTabs")
+        self.left_tabs.tabBar().setObjectName("taskManagerTabBar")
         self.left_tabs.tabBar().setExpanding(True)
+        # 禁止 tab 文字被省略；QTabBar 默认会 elide 中文标签。
+        self.left_tabs.tabBar().setElideMode(Qt.TextElideMode.ElideNone)
+        # 预留下拉宽度，使分段条铺满左面板（280 - 左右边距 28）。
+        self.left_tabs.tabBar().setMinimumWidth(PANEL_LEFT_WIDTH - 28)
 
         task_tab = QWidget()
         task_tab_layout = QVBoxLayout(task_tab)
@@ -2399,22 +2404,26 @@ class TaskManagerWidget(BackgroundTaskOwner, QWidget):
             "                border: none;\n"
             "                background: transparent;\n"
             "            }\n"
-            "            QTabBar::tab {\n"
+            # 分段式切换：整条浅底圆角容器，选中项白色药丸，去掉色块与下划线。
+            "            QTabBar#taskManagerTabBar {\n"
+            f"                background: {_t.SURFACE_SECTION};\n"
+            f"                border-radius: {_t.RADIUS_MD}px;\n"
+            f"                padding: {_t.RADIUS_SM}px;\n"
+            "            }\n"
+            "            QTabBar#taskManagerTabBar::tab {\n"
             "                background: transparent;\n"
-            f"                color: {_t.TEXT_LABEL};\n"
-            f"                padding: {_t.GAP_MD}px {_t.PAD_SM}px;\n"
-            "                border-bottom: 3px solid transparent;\n"
+            f"                color: {_t.TEXT_MUTED};\n"
+            f"                padding: {_t.GAP_SM}px {_t.PAD_SM}px;\n"
+            f"                border-radius: {_t.RADIUS_SM}px;\n"
             f"                font-weight: {_t.WEIGHT_BOLD};\n"
-            "                min-width: 100px;\n"
             "            }\n"
-            "            QTabBar::tab:selected {\n"
+            "            QTabBar#taskManagerTabBar::tab:selected {\n"
             f"                color: {_t.BRAND_DEEP};\n"
-            f"                border-bottom: 3px solid {_t.BRAND};\n"
-            f"                background: {_t.BRAND_TINT_SOFT};\n"
+            f"                background: {_t.SURFACE_CARD};\n"
+            f"                border: 1px solid {_t.BORDER_SOFT};\n"
             "            }\n"
-            "            QTabBar::tab:hover {\n"
+            "            QTabBar#taskManagerTabBar::tab:!selected:hover {\n"
             f"                color: {_t.BRAND_DEEP};\n"
-            f"                background: {_t.SURFACE_PAGE};\n"
             "            }\n"
             + _theme_qss.SECTION_QSS
             + _theme_qss.CARD_TITLE_QSS
