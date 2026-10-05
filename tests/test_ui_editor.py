@@ -7,11 +7,11 @@ from unittest.mock import MagicMock, patch
 
 from free_app.core.models import RunResult, RunStatus
 from free_app.device.ui_tree import UiSnapshot
-from free_app.ui.action_editor import ActionEditorWidget, ActionListEditorWidget
+from free_app.ui.action_editor import ActionEditorWidget
 from free_app.ui.message_box import QMessageBox, confirm
 from free_app.ui.viewers import RunViewerWidget, UiTreeDumpWidget
 from free_app.ui.widgets import ElidedLabel, ExecutionCountComboBox, SettingsComboBox
-from PySide6.QtWidgets import QApplication, QWidget
+from PySide6.QtWidgets import QApplication, QLabel, QWidget
 
 from tests.helpers import DEFAULT_UI_XML
 
@@ -47,20 +47,21 @@ class ActionEditorTests(unittest.TestCase):
         self.editor.load_data({"type": "click", "locate": "coordinate", "x": "", "y": ""})
         self.assertIsNone(self.editor.collect())
 
-    def test_ocr_detect_fields_are_collected(self) -> None:
-        self.editor.load_data(
-            {"type": "detect", "texts": ["签到"], "result_var": "state"}
+    def test_branch_fields_are_collected(self) -> None:
+        editor = ActionEditorWidget(
+            None,
+            {
+                "type": "branch",
+                "texts": ["签到"],
+                "cases": [{"equals": "签到", "then": "claim"}],
+            },
+            compound_library={"claim": {"name": "claim", "steps": []}},
         )
-        data = self.editor.collect()
-        self.assertEqual(data["type"], "detect")
+        self.addCleanup(editor.deleteLater)
+        data = editor.collect()
+        self.assertEqual(data["type"], "branch")
         self.assertEqual(data["texts"], ["签到"])
-        self.assertEqual(data["result_var"], "state")
-
-    def test_if_editor_keeps_nested_branches(self) -> None:
-        steps = [{"type": "back"}]
-        self.editor.load_data({"type": "if", "var": "v", "equals": "x", "then": steps})
-        data = self.editor.collect()
-        self.assertEqual(data["then"], steps)
+        self.assertEqual(data["cases"], [{"equals": "签到", "then": "claim"}])
 
     def test_snapshot_data_tolerates_incomplete_input(self) -> None:
         self.editor.load_data({"type": "click", "locate": "coordinate"})
@@ -77,26 +78,64 @@ class ActionEditorTests(unittest.TestCase):
         self.assertEqual(editor.collect()["name"], "claim")
 
 
-class ActionListEditorTests(unittest.TestCase):
+class FieldGroupingTests(unittest.TestCase):
     def setUp(self) -> None:
         qt_application()
         patcher = patch("free_app.ui.action_editor.QMessageBox")
         patcher.start()
         self.addCleanup(patcher.stop)
-        self.editor = ActionListEditorWidget()
-        self.addCleanup(self.editor.deleteLater)
 
-    def test_steps_round_trip(self) -> None:
-        steps = [{"type": "back"}, {"type": "wait", "seconds": 1}]
-        self.editor.load_steps(steps)
-        self.assertEqual(self.editor.get_steps(), steps)
+    def titles_for(self, data: dict) -> list[str]:
+        editor = ActionEditorWidget(None, data, compound_library={"claim": {"name": "claim", "steps": []}})
+        self.addCleanup(editor.deleteLater)
+        titles = []
+        for index in range(editor._params_form.count()):
+            frame = editor._params_form.itemAt(index).widget()
+            titles.append(frame.layout().itemAt(0).widget().text())
+        return titles
 
-    def test_adding_and_removing_steps_updates_the_list(self) -> None:
-        self.editor.load_steps([])
-        with patch("free_app.ui.action_editor.ActionEditorWidget") as editor_class:
-            editor_class.return_value.collect.return_value = {"type": "back"}
-            self.editor._add_step()
-        self.assertEqual(len(self.editor.get_steps()), 0)
+    def hint_texts(self, data: dict) -> list[str]:
+        editor = ActionEditorWidget(
+            None, data, compound_library={"claim": {"name": "claim", "steps": []}}
+        )
+        self.addCleanup(editor.deleteLater)
+        hints = []
+        for index in range(editor._params_form.count()):
+            frame = editor._params_form.itemAt(index).widget()
+            for item_index in range(frame.layout().count()):
+                widget = frame.layout().itemAt(item_index).widget()
+                if isinstance(widget, QLabel) and widget.objectName() == "actionFormHint":
+                    hints.append(widget.text())
+        return hints
+
+    def test_click_coordinates_are_not_labelled_as_a_swipe(self) -> None:
+        # x/y 在点击里是落点，在滑动里才是轨迹。
+        self.assertIn("点击坐标", self.titles_for({"type": "click", "locate": "coordinate"}))
+        self.assertNotIn("滑动轨迹", self.titles_for({"type": "click", "locate": "coordinate"}))
+
+    def test_swipe_keeps_the_trajectory_group(self) -> None:
+        self.assertIn("滑动轨迹", self.titles_for({"type": "swipe"}))
+
+    def test_screenshot_form_explains_where_the_image_goes(self) -> None:
+        # 截图没有别的可配项，用途只能靠这行说明；漏掉它就只剩一个空表单。
+        hints = self.hint_texts({"type": "capture_screenshot"})
+        self.assertEqual(len(hints), 1)
+        self.assertIn("screenshots", hints[0])
+        self.assertIn("邮箱通知", hints[0])
+
+    def test_only_screenshot_carries_a_form_hint(self) -> None:
+        for action_type in ("stop", "back", "wait", "swipe", "launch"):
+            with self.subTest(action_type=action_type):
+                self.assertEqual(self.hint_texts({"type": action_type}), [])
+
+    def test_max_iterations_is_only_a_trajectory_field_for_swipe_until(self) -> None:
+        # max_iterations 只属于 swipe_until（"最大滑动次数"），归滑动轨迹；
+        # 别的动作没有这个字段，也就不会出现空的分组。
+        self.assertIn(
+            "滑动轨迹",
+            self.titles_for({"type": "swipe_until", "texts": ["签到"]}),
+        )
+
 
 
 class ViewerTests(unittest.TestCase):

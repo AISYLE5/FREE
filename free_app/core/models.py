@@ -61,17 +61,7 @@ class TaskDefinition:
             raise ValueError(f"任务不支持字段: {', '.join(unsupported_fields)}")
         task_package = package.strip()
         parsed_actions = tuple(Action.from_dict(action) for action in actions)
-        for action in parsed_actions:
-            if action.type in {"stop", "launch"} and "package" in action.parameters:
-                action_package = action.parameters["package"]
-                if (
-                    not isinstance(action_package, str)
-                    or action_package.strip() != task_package
-                ):
-                    raise ValueError(
-                        f"动作 {action.type} 的 package 必须与任务顶层 package 一致: "
-                        f"{action_package!r} != {task_package!r}"
-                    )
+        # 动作不再带 package：退出/启动的目标应用只取自这一层的 task_package。
         return cls(
             id=task_id.strip(),
             name=name.strip(),

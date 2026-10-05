@@ -207,20 +207,34 @@ class AutomationEngine:
                 )
                 if attempt < retries:
                     self._log(f"动作失败，将重试 ({attempt_number}/{retries}): {exc}")
-                    if isinstance(exc, AdbError):
-                        try:
-                            if self.adb.reconnect():
-                                self._log("ADB 设备已重新连接")
-                            else:
-                                self._log("ADB 设备重连失败，继续按原计划重试")
-                        except Exception as reconnect_exc:
-                            self._log(f"ADB 设备重连异常: {reconnect_exc}")
-                    self._sleep(1.0)
+                    self._repair_connection(exc)
                 else:
                     self._log(f"动作最终失败: {exc}")
         if last_error is None:
             raise ActionError("动作失败")
         raise ActionError(str(last_error)) from last_error
+
+    def _repair_connection(self, exc: Exception) -> None:
+        """重试前的通道修复：ADB 掉线就先重连，再等 1 秒让设备缓过来。
+
+        动作级重试与 launch 的启动尝试共用这一套，否则两处各自维护一份
+        「重连 + 等待」，迟早会有一处漏掉重连。
+        """
+
+        if isinstance(exc, AdbError):
+            self._reconnect_adb()
+        self._sleep(1.0)
+
+    def _reconnect_adb(self) -> None:
+        """重连 ADB 通道；不阻塞，供需要自行安排重试节奏的调用方使用。"""
+
+        try:
+            if self.adb.reconnect():
+                self._log("ADB 设备已重新连接")
+            else:
+                self._log("ADB 设备重连失败，继续按原计划重试")
+        except Exception as reconnect_exc:
+            self._log(f"ADB 设备重连异常: {reconnect_exc}")
 
     def _execute(self, action: Action) -> None:
         handler = _ACTION_HANDLERS.get(action.type)
@@ -231,33 +245,33 @@ class AutomationEngine:
         handler(self, effective_parameters(action.type, action.parameters))
 
     def _execute_stop(self, params: dict[str, Any]) -> None:
-        package = self._lifecycle_package(params)
-        self._log(f"ADB force-stop: package={package}")
+        # 只发一条 force-stop；失败由外层的「重试次数」重连重发。
+        package = self._task_package()
+        wait_seconds = float(params["wait_seconds"])
+        self._log(f"ADB force-stop: package={package}, 等待 {wait_seconds:.1f}s")
         self.adb.force_stop(package)
+        # 杀进程是异步的：不等一下就抓 UI 树，会读到上一个 App 的残留界面。
+        self._sleep(wait_seconds)
 
     def _execute_launch(self, params: dict[str, Any]) -> None:
-        package = self._lifecycle_package(params)
+        # 只发一条 monkey 启动；命令失败由外层的「重试次数」重连重发。
+        # 发成功但前台还没就绪不算失败——App 冷启动本来就要时间，后续动作
+        # 要么有自己的等待，要么在点击里按超时轮询，不需要在这里反复拉起。
+        package = self._task_package()
         wait_seconds = float(params["wait_seconds"])
         self._log(f"ADB launch: package={package}, 等待 {wait_seconds:.1f}s")
-        attempts = max(1, int(params["launch_attempts"]))
-        current = ""
-        for attempt in range(1, attempts + 1):
-            self._log(f"启动尝试 {attempt}/{attempts}: {package}")
-            self.adb.launch(package)
-            self._sleep(wait_seconds)
-            try:
-                current = self.adb.current_package() or ""
-            except Exception as exc:
-                # 前台探测失败视为启动完成（部分 ADB 环境不支持探测）。
-                self._log(f"启动后前台读取失败: {exc}")
-                return
-            if current == package:
-                return
-            if attempt < attempts:
-                self._log(f"启动后前台为 {current or '未知'}，将重试")
-        self._log(
-            f"警告: 启动 {attempts} 次后前台仍为 {current or '未知'}，继续后续动作"
-        )
+        self.adb.launch(package)
+        self._sleep(wait_seconds)
+        try:
+            current = self.adb.current_package() or ""
+        except Exception as exc:
+            # 前台探测失败视为启动完成（部分 ADB 环境不支持探测）。
+            self._log(f"启动后前台读取失败: {exc}")
+            return
+        if current != package:
+            self._log(
+                f"警告: 启动后前台为 {current or '未知'}，继续后续动作"
+            )
 
     def _execute_wait(self, params: dict[str, Any]) -> None:
         seconds = float(params["seconds"])
@@ -280,36 +294,49 @@ class AutomationEngine:
         self.adb.swipe(x1, y1, x2, y2, duration_ms)
 
     def _execute_swipe_until(self, params: dict[str, Any]) -> None:
-        result_var = str(params["result_var"])
+        # 与 branch 一样：结果变量只是检测的内部落点，用户不需要起名。
+        probe = dict(params)
+        probe["result_var"] = _SWIPE_UNTIL_RESULT_VAR
         max_iterations = max(1, int(params["max_iterations"]))
-        if self._swipe_until_detected(params, result_var):
+        if self._swipe_until_detected(probe):
             self._log("滑动直到: 初始已满足，无需滑动")
             return
         for index in range(1, max_iterations + 1):
             self._check_stop()
             self._log(f"滑动直到 第 {index}/{max_iterations} 次")
             self._execute_swipe(params)
-            if self._swipe_until_detected(params, result_var):
+            if self._swipe_until_detected(probe):
                 self._log("滑动直到: 已检测到目标，结束")
                 return
         raise ActionError(
-            f"滑动直到超过最大次数 {max_iterations}: {result_var}_found 仍未为 true"
+            f"滑动直到超过最大次数 {max_iterations}: 仍未检测到目标文本"
         )
 
-    def _swipe_until_detected(self, params: dict[str, Any], result_var: str) -> bool:
+    def _swipe_until_detected(self, probe: dict[str, Any]) -> bool:
         # swipe_until 与 detect 的定位/轮询参数同名，已解析的参数可直接传给 _detect。
-        self._detect(params)
-        return bool(self._context.get(f"{result_var}_found"))
+        self._detect(probe)
+        return bool(self._context.get(f"{_SWIPE_UNTIL_RESULT_VAR}_found"))
 
     def _execute_capture_screenshot(self, params: dict[str, Any]) -> None:
         label = "screenshot"
-        if self.screenshots_enabled:
-            task_id = (
-                self._current_task.id if self._current_task is not None else "unknown"
-            )
-            self._capture_key_screenshot(task_id, label)
-        else:
+        if not self.screenshots_enabled:
             self._log(f"截图动作跳过: {label}（截图已禁用）")
+            return
+        task_id = self._current_task.id if self._current_task is not None else "unknown"
+        # 重试在处理器内部完成，而不是交给外层的动作级重试：截图吞掉失败、
+        # 从不抛错，外层重试根本没有机会触发。耗尽后也只记日志——截图是
+        # 留证据用的，不该因为没截到就让整个任务失败。
+        retries = max(0, int(params.get("retries", 0)))
+        total_attempts = retries + 1
+        for attempt in range(1, total_attempts + 1):
+            self._check_stop()
+            if self._capture_key_screenshot(task_id, label):
+                return
+            if attempt < total_attempts:
+                self._log(f"截图失败，将重试 ({attempt}/{retries})")
+                # 截屏失败多半是通道抖了一下；重连后立刻重发，不必额外等待。
+                self._reconnect_adb()
+        self._log(f"截图最终失败，继续后续动作（已尝试 {total_attempts} 次）")
 
     def _detect(self, params: dict[str, Any]) -> None:
         """检测 OCR/UI 状态，把命中的文本、数量与坐标写入运行上下文。"""
@@ -321,7 +348,6 @@ class AutomationEngine:
         count_key = f"{result_var}_count"
         timeout = max(0.0, float(params["timeout_seconds"]))
         interval = max(0.1, float(params["interval_seconds"]))
-        continue_on_timeout = bool(params["continue_on_timeout"])
         match_mode = str(params.get("match_mode", "exact"))
         targets: list[str] = list(params.get("texts", []))
         if locate == "ui" and target == "resource_id":
@@ -346,15 +372,11 @@ class AutomationEngine:
         if self._poll_until(timeout, interval, probe, "detect"):
             return
 
-        if continue_on_timeout:
-            self._write_detect_result(result_var, "", False, None, 0)
-            self._log(
-                f"detect 超时，写入 none: result_var={result_var}, count={count_key}"
-            )
-            return
-        source = "OCR" if locate == "ocr" else "UI"
-        raise ActionError(
-            f"{source} 检测超时: targets={targets}, result_var={result_var}"
+        # 超时一律按"没有这个状态"处理：分支只是众多界面状态之一，
+        # 没命中往往是正常情况，不该让整个任务失败。
+        self._write_detect_result(result_var, "", False, None, 0)
+        self._log(
+            f"detect 超时，写入 none: result_var={result_var}, count={count_key}"
         )
 
     def _locate_target(
@@ -400,18 +422,43 @@ class AutomationEngine:
                 )
         return None, None, snapshot.count_text_matches(targets, match_mode=match_mode)
 
-    def _if(self, params: dict[str, Any]) -> None:
-        """根据上下文变量是否等于 ``equals``，执行 ``then`` 或 ``else`` 分支动作。"""
+    def _branch(self, params: dict[str, Any]) -> None:
+        """一次检测后按命中的文本分派到对应分支。
 
-        var = self._required_string(params, "var")
-        current = self._context.get(var)
-        equals = params["equals"]
-        condition_met = self._comparable(current) == self._comparable(equals)
-        condition_text = f"{current!r} == {equals!r}"
-        branch_key = "then" if condition_met else "else"
-        branch = params.get(branch_key, [])
-        self._log(f"if 分支: {var}, {condition_text}, 执行 {branch_key}")
-        self._run_nested_steps(branch, f"if {branch_key}")
+        这是「检测 + 多个 if」的合并形态：同一批文本只扫描一次，
+        命中哪条就跑哪个分支，不必为每种状态各写一个检测。
+
+        语义只有一条：**未命中即静默跳过**。分支是界面的众多状态之一，
+        没有命中是正常情况，不该让整个任务失败；也因此不提供「否则」分支
+        ——要表达「没领取就点一下」，把该状态本身列进 texts 即可。
+        """
+
+        # 结果变量是 branch 的内部实现细节：用户只关心「命中哪条文本」，
+        # 不该为了写一个分支去起一个变量名。
+        probe = dict(params)
+        probe["result_var"] = _BRANCH_RESULT_VAR
+        self._detect(probe)
+        matched = self._context.get(_BRANCH_RESULT_VAR)
+        # 命中与否只看检测写入的 found 标志，而不是比较文本：超时路径会写入
+        # 空字符串，若用字符串比较，一条 equals 为空的 case 就会被当成
+        # 「否则」分支意外命中（校验层虽已禁止，这里也不该留下这种可能）。
+        if not self._context.get(f"{_BRANCH_RESULT_VAR}_found"):
+            self._log("branch 未命中任何文本，跳过")
+            return
+        cases = params.get("cases") or []
+        for case in cases:
+            if not isinstance(case, dict):
+                continue
+            if self._comparable(case.get("equals")) != self._comparable(matched):
+                continue
+            branch = case.get("then")
+            if not branch:
+                self._log(f"branch 命中 {matched!r}，该分支未配置动作，跳过")
+                return
+            self._log(f"branch 命中 {matched!r}，执行对应分支")
+            self._run_nested_steps(branch, f"branch[{matched}]")
+            return
+        self._log(f"branch 未命中任何分支: result={matched!r}")
 
     def _tap(self, params: dict[str, Any]) -> None:
         x = int(params["x"])
@@ -453,7 +500,7 @@ class AutomationEngine:
                 return False
             snapshot = self._snapshot()
             if skip_values and snapshot.find_any(skip_values, match_mode=match_mode):
-                self._log(f"点击前检测到跳过状态: {skip_values}")
+                self._log(f"UI 点击前检测到跳过状态: {skip_values}")
                 return True
             candidates: list[tuple[str, Any]] = []
             if target == "resource_id":
@@ -471,7 +518,7 @@ class AutomationEngine:
                 if not node.bounds:
                     raise ActionError(f"目标控件没有可点击区域: {label}")
                 x, y = node.bounds.center
-                self._log(f"点击: {label} ({x}, {y})")
+                self._log(f"UI 点击: {label} ({x}, {y})")
                 self.adb.tap(x, y)
                 return True
             return False
@@ -542,31 +589,6 @@ class AutomationEngine:
                 f"{describe_action(nested.type, nested.parameters)}"
             )
             self._run_with_retries(nested)
-
-    def _loop_until(self, params: dict[str, Any]) -> None:
-        var = self._required_string(params, "var")
-        expected = self._comparable(params["equals"])
-        max_iterations = max(1, int(params["max_iterations"]))
-        steps = params.get("steps", [])
-        for index in range(1, max_iterations + 1):
-            self._check_stop()
-            current = self._context.get(var)
-            if self._comparable(current) == expected:
-                self._log(
-                    f"loop_until 条件满足，结束: {var}={current!r} == {expected!r}"
-                )
-                return
-            self._log(f"loop_until 第 {index}/{max_iterations} 次")
-            self._run_nested_steps(steps, f"loop_until[{index}]")
-            current = self._context.get(var)
-            if self._comparable(current) == expected:
-                self._log(
-                    f"loop_until 条件满足，结束: {var}={current!r} == {expected!r}"
-                )
-                return
-        raise ActionError(
-            f"loop_until 超过最大次数 {max_iterations}: {var} 仍未等于 {expected!r}"
-        )
 
     @staticmethod
     def _comparable(value: Any) -> str:
@@ -724,13 +746,12 @@ class AutomationEngine:
             raise ActionError(f"动作缺少参数: {key}")
         return value.strip()
 
-    def _lifecycle_package(self, params: dict[str, Any]) -> str:
-        package = params.get("package")
-        if isinstance(package, str) and package.strip():
-            return package.strip()
-        if self._current_task is not None:
-            return self._current_task.package
-        return self._required_string(params, "package")
+    def _task_package(self) -> str:
+        """退出/启动的目标应用：唯一来源是任务顶层 package。"""
+
+        if self._current_task is None:
+            raise ActionError("动作需要任务包名，但当前没有正在运行的任务")
+        return self._current_task.package
 
     def _check_stop(self) -> None:
         if self._stop_event.is_set():
@@ -782,8 +803,12 @@ class AutomationEngine:
         path.write_bytes(data)
         return path
 
-    def _capture_key_screenshot(self, task_id: str, label: str) -> None:
-        """以 ``label`` 命名截取关键页面截图，并记录到运行结果中。"""
+    def _capture_key_screenshot(self, task_id: str, label: str) -> bool:
+        """以 ``label`` 命名截取关键页面截图，并把成功与否返回给调用方。
+
+        失败只记日志，不抛异常：这个函数同时服务于「截图」动作与任务失败的
+        证据留存，两者都不该让截图问题升级成任务失败。
+        """
 
         try:
             safe_label = (
@@ -798,8 +823,10 @@ class AutomationEngine:
             )
             self._key_screenshots.append(path)
             self._log(f"关键页面截图: {path}")
+            return True
         except Exception as exc:
-            self._log(f"关键页面截图失败，不影响动作: {exc}")
+            self._log(f"关键页面截图失败: {exc}")
+            return False
 
     def _log(self, message: str) -> None:
         timestamp = datetime.now().strftime("%H:%M:%S")
@@ -828,6 +855,10 @@ class AutomationEngine:
 
 # 原子动作类型到执行器的直接映射（方法引用，无反射）。ATOMIC_TYPES 声明
 # 支持的类型集合；加载时强制校验两个集合完全一致，漏登记直接启动失败。
+# branch / swipe_until 内部使用的上下文变量名；用户不需要（也不应该）为它起名字。
+_BRANCH_RESULT_VAR = "_branch_match"
+_SWIPE_UNTIL_RESULT_VAR = "_swipe_until_match"
+
 _ACTION_HANDLERS: dict[str, Callable[[AutomationEngine, dict[str, Any]], None]] = {
     "stop": AutomationEngine._execute_stop,
     "launch": AutomationEngine._execute_launch,
@@ -836,9 +867,7 @@ _ACTION_HANDLERS: dict[str, Callable[[AutomationEngine, dict[str, Any]], None]] 
     "swipe": AutomationEngine._execute_swipe,
     "swipe_until": AutomationEngine._execute_swipe_until,
     "click": AutomationEngine._click,
-    "detect": AutomationEngine._detect,
-    "if": AutomationEngine._if,
-    "loop_until": AutomationEngine._loop_until,
+    "branch": AutomationEngine._branch,
     "capture_screenshot": AutomationEngine._execute_capture_screenshot,
 }
 

@@ -13,7 +13,6 @@
     {
       "type": "click",
       "timeout_seconds": 30,
-      "retries": 2,
       "locate": "ui",
       "target": "text",
       "texts": ["我的"],
@@ -22,7 +21,6 @@
     {
       "type": "click",
       "timeout_seconds": 30,
-      "retries": 2,
       "locate": "ui",
       "target": "resource_id",
       "resource_id": "tv.danmaku.bili:id/mine_vip_layout_refactoring"
@@ -43,17 +41,13 @@
         "签到",
         "已签到"
       ],
-      "result_var": "state",
       "match_mode": "exact",
       "timeout_seconds": 8,
       "interval_seconds": 1,
-      "continue_on_timeout": true,
-      "max_iterations": 6,
-      "retries": 2
+      "max_iterations": 6
     },
     {
       "match_mode": "exact",
-      "retries": 2,
       "skip_if_texts": [
         "已签到"
       ],

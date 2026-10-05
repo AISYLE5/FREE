@@ -1,8 +1,8 @@
 # FREE
 
-FREE 是一个 Windows 桌面工具，通过 MuMu Player 12 的 ADB 控制已登录的 Android App，
-执行签到、奖励领取和分享任务。可在「任务管理」中自定义任务流程，并在设置页的
-「今日完成」中查看当天各项任务的完成情况、重置完成时间。
+通过 MuMu Player 12 的 ADB 控制已登录的 Android App，执行自定义的任务。
+
+可在「任务管理」中自定义任务流程。支持OCR 和 UI hierarchy 识别。
 
 ## 使用前准备
 
@@ -12,14 +12,14 @@ FREE 是一个 Windows 桌面工具，通过 MuMu Player 12 的 ADB 控制已登
 
 模拟器参数 `1080x1920`、`480 dpi`。
 
-## 安装与启动
+## 源码运行
 
 ```powershell
 git clone https://github.com/AISYLE5/FREE
 
 cd FREE
 
-python -m pip install -e ".[dev]"
+python -m pip install -e .
 
 python main.py
 ```

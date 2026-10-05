@@ -1,0 +1,15 @@
+{
+  "name": "bilibili_claim_reward",
+  "steps": [
+    {
+      "interval_seconds": 1,
+      "locate": "ocr",
+      "match_mode": "exact",
+      "texts": [
+        "领取"
+      ],
+      "timeout_seconds": 30,
+      "type": "click"
+    }
+  ]
+}

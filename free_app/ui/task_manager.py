@@ -18,7 +18,10 @@ from PySide6.QtCore import (
     QTimer,
     Signal,
 )
-from PySide6.QtGui import QGuiApplication
+from PySide6.QtGui import (
+    QGuiApplication,
+    QMouseEvent,
+)
 from PySide6.QtWidgets import (
     QFormLayout,
     QFrame,
@@ -29,6 +32,7 @@ from PySide6.QtWidgets import (
     QListWidgetItem,
     QSizePolicy,
     QStackedWidget,
+    QTabBar,
     QTabWidget,
     QVBoxLayout,
     QWidget,
@@ -65,10 +69,7 @@ from free_app.services.trash import (
     TrashError,
     remove_path,
 )
-from free_app.ui.action_editor import (
-    ActionEditorWidget,
-    ActionListEditorWidget,
-)
+from free_app.ui.action_editor import ActionEditorWidget
 from free_app.ui.background_task import BackgroundTaskOwner
 from free_app.ui.common import (
     LIST_QSS,
@@ -90,7 +91,6 @@ from free_app.ui.common import (
     vertical_divider,
 )
 from free_app.ui.theme import (
-    BUTTON_NEUTRAL,
     BUTTON_SECONDARY,
 )
 from free_app.ui.viewers import (
@@ -247,11 +247,6 @@ class TaskManagerPage(QWidget):
             COPY_FEEDBACK_MS + 100, lambda: self._clear_feedback_capsule(capsule)
         )
 
-    def hide_copy_feedback(self) -> None:
-        if self._feedback_capsule is not None:
-            self._feedback_capsule.close()
-            self._feedback_capsule = None
-
     def _clear_feedback_capsule(self, capsule: CapsuleToast) -> None:
         if self._feedback_capsule is capsule:
             self._feedback_capsule = None
@@ -269,16 +264,14 @@ class _EmbeddedNavigator:
     提交/返回落到错误的面板。这里统一维护：
     - ``mode`` / ``index`` / ``return_panel`` / ``original``：一次内嵌动作
       或步骤编辑会话；
-    - ``branch_stack``：分支步骤编辑的父级上下文栈；
     - ``previous_panel``：内嵌查看器（JSON / UI 树）的返回面板。
     """
 
-    mode: str | None = None  # 取值：task_action / compound_step / branch_step
+    mode: str | None = None  # 取值：task_action / compound_step
     index: int = -1
     return_panel: QWidget | None = None
     original: dict[str, Any] | None = None
     previous_panel: QWidget | None = None
-    branch_stack: list[dict[str, Any]] = field(default_factory=list)
 
     def close_editor(self) -> QWidget | None:
         """结束当前编辑会话，返回应回到的面板（None 时由调用方兜底）。"""
@@ -293,7 +286,7 @@ class _EmbeddedNavigator:
 
 @dataclass
 class _EntryPanelState:
-    """一个名称列表页（任务 / 复合任务）的选中与草稿状态。"""
+    """一个名称列表页（任务 / 复合动作）的选中与草稿状态。"""
 
     selected: str | None = None
     creating: bool = False
@@ -304,7 +297,7 @@ class _EntryPanelState:
 class _EntryListPanel:
     """名称列表页的共享挂点。
 
-    任务列表与复合任务列表的刷新、选中切换、重复点击聚焦和"新建"流程
+    任务列表与复合动作列表的刷新、选中切换、重复点击聚焦和"新建"流程
     完全同构，差异只在控件、数据源与编辑器回调；用这一个规格对象驱动
     共享实现，避免两套平行方法各自演化。
     """
@@ -317,8 +310,6 @@ class _EntryListPanel:
     load_editor: Callable[[dict[str, Any]], None]
     clear_editor: Callable[[], None]
     label_for: Callable[[str, dict[str, Any]], str]
-    switch_label: str  # 未保存切换确认文案，如 "切换任务"
-    new_label: str  # "新建任务"
     on_empty: Callable[[], None]  # 列表为空且无选中时的兜底
 
 
@@ -398,12 +389,30 @@ class CapsuleToast(QFrame):
         QTimer.singleShot(self._duration, self.close)
 
 
+class _SectionTabBar(QTabBar):
+    """分段式切换条：按住左键横向拖动时，选中跟着指针走。
+
+    QTabBar 只在按下与抬起时判定目标页，拖动途中不改变选中；左侧列表
+    则是按住拖动就能移动选中行。两者手感不一致，这里补齐拖动切换。
+    """
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setMouseTracking(True)
+
+    def mouseMoveEvent(self, event: QMouseEvent) -> None:
+        if event.buttons() & Qt.MouseButton.LeftButton:
+            index = self.tabAt(event.position().toPoint())
+            if index >= 0 and index != self.currentIndex():
+                self.setCurrentIndex(index)
+                event.accept()
+                return
+        super().mouseMoveEvent(event)
+
+
 class TaskManagerWidget(BackgroundTaskOwner, QWidget):
     """完整的任务管理面板：任务、动作编辑器与复合动作库。"""
-
-    # _commit_embedded_editors 需要逐层退出的内嵌步骤/动作编辑器最大嵌套深度
-    # （任务 -> if 分支步骤 -> 动作 -> 嵌套步骤）。
-    _MAX_EMBEDDED_EDITOR_DEPTH = 4
 
     tasks_changed = Signal()
     feedback_requested = Signal(str)
@@ -449,8 +458,6 @@ class TaskManagerWidget(BackgroundTaskOwner, QWidget):
             load_editor=self._load_task_editor,
             clear_editor=self._clear_editor,
             label_for=lambda key, data: f"{data.get('name', '')}（{key}）",
-            switch_label="切换任务",
-            new_label="新建任务",
             on_empty=self._clear_editor,
         )
         self._compound_panel = _EntryListPanel(
@@ -462,8 +469,6 @@ class TaskManagerWidget(BackgroundTaskOwner, QWidget):
             load_editor=self._load_compound_editor,
             clear_editor=self._clear_compound_editor,
             label_for=lambda key, _data: str(key),
-            switch_label="切换复合任务",
-            new_label="新建复合任务",
             on_empty=self._clear_compound_selection,
         )
         self.setStyleSheet(self._style_sheet())
@@ -488,6 +493,8 @@ class TaskManagerWidget(BackgroundTaskOwner, QWidget):
         left_layout.setSpacing(8)
 
         self.left_tabs = QTabWidget()
+        # 必须在添加页签前替换：QTabWidget 接管新页签时会重建页签顺序。
+        self.left_tabs.setTabBar(_SectionTabBar(self.left_tabs))
         self.left_tabs.setObjectName("taskManagerTabs")
         self.left_tabs.tabBar().setObjectName("taskManagerTabBar")
         self.left_tabs.tabBar().setExpanding(True)
@@ -528,7 +535,7 @@ class TaskManagerWidget(BackgroundTaskOwner, QWidget):
             lambda _item: self._edit_compound()
         )
         compound_tab_layout.addWidget(self.compound_list, 1)
-        self.left_tabs.addTab(compound_tab, "复合任务")
+        self.left_tabs.addTab(compound_tab, "复合动作")
 
         self.left_tabs.currentChanged.connect(self._on_editor_tab_changed)
         left_layout.addWidget(self.left_tabs, 1)
@@ -657,28 +664,8 @@ class TaskManagerWidget(BackgroundTaskOwner, QWidget):
             allow_compound=True,
         )
         self.embedded_action_editor.changed.connect(self._mark_dirty)
-        self.embedded_action_editor.nested_steps_edit_requested.connect(
-            self._open_branch_steps_editor
-        )
         embedded_layout.addWidget(self.embedded_action_editor)
         self.editor_stack.addWidget(self.embedded_action_editor_panel)
-
-        self.embedded_branch_steps_editor_panel = QFrame()
-        self.embedded_branch_steps_editor_panel.setObjectName("taskManagerEditorPanel")
-        branch_steps_layout = QVBoxLayout(self.embedded_branch_steps_editor_panel)
-        branch_steps_layout.setContentsMargins(14, 14, 14, 14)
-        branch_steps_layout.setSpacing(12)
-        self.embedded_branch_steps_editor = ActionListEditorWidget(
-            self.embedded_branch_steps_editor_panel
-        )
-        self.embedded_branch_steps_editor.add_step_requested.connect(
-            self._add_branch_step
-        )
-        self.embedded_branch_steps_editor.edit_step_requested.connect(
-            self._edit_branch_step
-        )
-        branch_steps_layout.addWidget(self.embedded_branch_steps_editor)
-        self.editor_stack.addWidget(self.embedded_branch_steps_editor_panel)
 
         self.embedded_ui_tree_viewer_panel = QFrame()
         self.embedded_ui_tree_viewer_panel.setObjectName("taskManagerEditorPanel")
@@ -782,10 +769,7 @@ class TaskManagerWidget(BackgroundTaskOwner, QWidget):
             return
         current = self.editor_stack.currentWidget()
         # 内嵌编辑层由「确认」按钮提交，不在输入途中自动落盘。
-        if current in (
-            self.embedded_action_editor_panel,
-            self.embedded_branch_steps_editor_panel,
-        ):
+        if current is self.embedded_action_editor_panel:
             return
         target_tab = self.left_tabs.currentIndex()
         # 自动保存期间屏蔽校验弹窗；校验失败时保存方法会自行返回 False。
@@ -817,8 +801,6 @@ class TaskManagerWidget(BackgroundTaskOwner, QWidget):
         current = self.editor_stack.currentWidget()
         if current is self.embedded_action_editor_panel:
             return "embedded_action"
-        if current is self.embedded_branch_steps_editor_panel:
-            return "embedded_branch"
         if current in (
             self.embedded_ui_tree_viewer_panel,
             self.embedded_run_viewer_panel,
@@ -845,14 +827,6 @@ class TaskManagerWidget(BackgroundTaskOwner, QWidget):
             return (
                 self.embedded_action_editor.snapshot_data() != self._embedded.original
             )
-        if (
-            current is self.embedded_branch_steps_editor_panel
-            and self._embedded.branch_stack
-        ):
-            context = self._embedded.branch_stack[-1]
-            return self.embedded_branch_steps_editor.get_steps() != context.get(
-                "original_steps", []
-            )
         return False
 
     def _update_operation_bar(self) -> None:
@@ -860,8 +834,8 @@ class TaskManagerWidget(BackgroundTaskOwner, QWidget):
 
         context = self._current_operation_context()
         base_context = context in {"task", "compound"}
-        action_context = context in {"action", "step", "embedded_branch"}
-        editing_context = context in {"embedded_action", "embedded_branch"}
+        action_context = context in {"action", "step"}
+        editing_context = context == "embedded_action"
         has_selection = (
             self._task_state.selected is not None
             if context == "task"
@@ -871,11 +845,9 @@ class TaskManagerWidget(BackgroundTaskOwner, QWidget):
             if context == "action"
             else self.compound_steps_list.currentRow() >= 0
             if context == "step"
-            else self.embedded_branch_steps_editor.steps_list.currentRow() >= 0
-            if context == "embedded_branch"
             else False
         )
-        # 最外层（任务/复合任务列表）这个按钮是"新建"，进入动作/步骤层
+        # 最外层（任务/复合动作列表）这个按钮是"新建"，进入动作/步骤层
         # 才是"添加"；文案随层级切换，与实际操作保持一致。
         self.add_button.setText("新建" if base_context else "添加")
         for button in (self.add_button, self.copy_button, self.delete_button):
@@ -897,8 +869,6 @@ class TaskManagerWidget(BackgroundTaskOwner, QWidget):
             self._add_action()
         elif context == "step":
             self._add_step()
-        elif context == "embedded_branch":
-            self._add_branch_step()
 
     def _duplicate_current(self) -> None:
         context = self._current_operation_context()
@@ -910,8 +880,6 @@ class TaskManagerWidget(BackgroundTaskOwner, QWidget):
             self._duplicate_action()
         elif context == "step":
             self._duplicate_step()
-        elif context == "embedded_branch":
-            self._duplicate_branch_step()
 
     def _delete_current(self) -> None:
         context = self._current_operation_context()
@@ -923,34 +891,13 @@ class TaskManagerWidget(BackgroundTaskOwner, QWidget):
             self._delete_action()
         elif context == "step":
             self._delete_step()
-        elif context == "embedded_branch":
-            self._delete_branch_step()
 
     def _run_current(self) -> None:
         context = self._current_operation_context()
-        if context in {"action", "embedded_branch"}:
-            if context == "action":
-                self._run_single_action()
-            else:
-                self._run_single_branch_step()
+        if context == "action":
+            self._run_single_action()
         elif context == "step":
             self._run_single_step()
-
-    def _save_current(self, tab_index: int | None = None) -> bool:
-        current = self.editor_stack.currentWidget()
-        if (
-            current
-            in (
-                self.embedded_action_editor_panel,
-                self.embedded_branch_steps_editor_panel,
-            )
-            and not self._commit_embedded_editors()
-        ):
-            return False
-        target_tab = self.left_tabs.currentIndex() if tab_index is None else tab_index
-        if target_tab == 0:
-            return self._save_task()
-        return self._save_compound_from_editor()
 
     def _confirm_current_step(self) -> None:
         """确认当前内嵌动作/步骤：提交这一层并返回，父任务交给自动保存。"""
@@ -960,10 +907,6 @@ class TaskManagerWidget(BackgroundTaskOwner, QWidget):
             if data is None:
                 return
             self._on_embedded_editor_saved(data)
-        elif current is self.embedded_branch_steps_editor_panel:
-            self._on_branch_steps_saved(
-                self.embedded_branch_steps_editor.get_steps()
-            )
         else:
             return
         # 提交后标记父级待保存，触发自动落盘。
@@ -972,28 +915,21 @@ class TaskManagerWidget(BackgroundTaskOwner, QWidget):
     def _leave_all_embedded_editors(self) -> bool:
         """在列表点击切换上下文前，先逐层退回基础编辑器；用户取消则返回 False。"""
 
-        while self.editor_stack.currentWidget() in (
-            self.embedded_action_editor_panel,
-            self.embedded_branch_steps_editor_panel,
-        ):
+        while self.editor_stack.currentWidget() is self.embedded_action_editor_panel:
             if not self._leave_embedded_editor():
                 return False
         return True
 
-    def _resolve_unsaved_changes(
-        self, operation: str, tab_index: int | None = None
-    ) -> bool:
+    def _flush_pending_edits(self, tab_index: int | None = None) -> None:
         """切换上下文前把待保存的修改静默落盘。
 
-        编辑内容由自动保存负责，这里不再询问用户：有未落盘的改动就先写盘，
-        然后照常切换。返回值保留为 bool 以兼容既有调用点。
+        编辑内容由自动保存负责，这里不询问用户：有未落盘的改动就先写盘，
+        然后照常切换。
         """
 
-        del operation
         if not self._dirty and not self._embedded_editor_has_changes():
-            return True
+            return
         self._autosave_now(tab_index)
-        return True
 
     # 数据
 
@@ -1039,8 +975,11 @@ class TaskManagerWidget(BackgroundTaskOwner, QWidget):
         self._refresh_task_list()
         self._refresh_compound_list()
         self._embedded.close_editor()
-        self._embedded.branch_stack.clear()
         self._suspend_dirty = False
+        # 两个列表刷新时都会选中首行并尝试切换编辑区，最终状态取决于
+        # 谁最后刷新；这里按当前标签页重新对齐一次，保证左右一致。
+        self._active_tab_index = self.left_tabs.currentIndex()
+        self.editor_stack.setCurrentIndex(self._active_tab_index)
         self._update_operation_bar()
 
     def _refresh_task_list(self, select_id: str | None = None) -> None:
@@ -1092,17 +1031,20 @@ class TaskManagerWidget(BackgroundTaskOwner, QWidget):
         if next_key == panel.state.selected:
             self._update_operation_bar()
             return
-        previous = panel.state.selected
-        if not self._resolve_unsaved_changes(panel.switch_label):
-            self._restore_entry_selection(panel, previous)
-            return
+        self._flush_pending_edits()
         panel.state.selected = next_key
         data = panel.entries().get(next_key or "")
         if data is None:
             panel.clear_editor()
             return
         panel.load_editor(data)
-        self.editor_stack.setCurrentWidget(self.editor_stack.widget(panel.stack_index))
+        # 只有当前激活的标签页才能抢占右侧编辑区：另一侧列表在刷新时
+        # 也会自动选中首行，若无条件切换，会出现「左栏停在任务、右栏
+        # 却是复合动作编辑器」的错位。
+        if panel.stack_index == self.left_tabs.currentIndex():
+            self.editor_stack.setCurrentWidget(
+                self.editor_stack.widget(panel.stack_index)
+            )
 
     def _on_entry_item_clicked(
         self, panel: _EntryListPanel, item: QListWidgetItem
@@ -1117,31 +1059,11 @@ class TaskManagerWidget(BackgroundTaskOwner, QWidget):
             return
         panel.steps_list.setCurrentRow(-1)
         self._embedded.previous_panel = None
-        self.editor_stack.setCurrentWidget(self.editor_stack.widget(panel.stack_index))
+        if panel.stack_index == self.left_tabs.currentIndex():
+            self.editor_stack.setCurrentWidget(
+                self.editor_stack.widget(panel.stack_index)
+            )
         self._update_operation_bar()
-
-    def _restore_entry_selection(self, panel: _EntryListPanel, key: str | None) -> None:
-        self._restore_list_selection(panel.list_widget, key, self._update_operation_bar)
-
-    @staticmethod
-    def _restore_list_selection(
-        list_widget: QListWidget,
-        key: str | None,
-        update_bar: Callable[[], None],
-    ) -> None:
-        """选中 UserRole 数据等于 ``key`` 的行；``key`` 为 None 时清除选中。"""
-        list_widget.blockSignals(True)
-        try:
-            if key is None:
-                list_widget.setCurrentRow(-1)
-            else:
-                for index in range(list_widget.count()):
-                    if list_widget.item(index).data(Qt.ItemDataRole.UserRole) == key:
-                        list_widget.setCurrentRow(index)
-                        break
-        finally:
-            list_widget.blockSignals(False)
-        update_bar()
 
     def _load_task_editor(self, data: dict[str, Any]) -> None:
         self._task_state.creating = False
@@ -1179,16 +1101,14 @@ class TaskManagerWidget(BackgroundTaskOwner, QWidget):
         self._begin_create_entry(self._task_panel)
 
     def _begin_create_entry(self, panel: _EntryListPanel) -> None:
-        if not self._resolve_unsaved_changes(panel.new_label):
-            return
+        self._flush_pending_edits()
         panel.list_widget.setCurrentRow(-1)
         panel.clear_editor()
         panel.state.creating = True
         self._set_dirty(False)
 
     def _duplicate_task(self) -> None:
-        if not self._resolve_unsaved_changes("复制任务"):
-            return
+        self._flush_pending_edits()
         source_id = self._task_state.selected
         if not source_id or source_id not in self._tasks:
             QMessageBox.information(self, "复制任务", "请先选择一个任务。")
@@ -1216,8 +1136,7 @@ class TaskManagerWidget(BackgroundTaskOwner, QWidget):
         return None
 
     def _delete_task(self) -> None:
-        if not self._resolve_unsaved_changes("删除任务"):
-            return
+        self._flush_pending_edits()
         task_id = self._task_state.selected
         if not task_id or task_id not in self._tasks:
             QMessageBox.information(self, "删除任务", "请先选择一个任务。")
@@ -1300,11 +1219,10 @@ class TaskManagerWidget(BackgroundTaskOwner, QWidget):
         return candidate
 
     def _duplicate_compound(self) -> None:
-        if not self._resolve_unsaved_changes("复制复合任务"):
-            return
+        self._flush_pending_edits()
         source_name = self._compound_state.selected
         if not source_name or source_name not in self._compound_library:
-            QMessageBox.information(self, "复制复合任务", "请先选择一个复合任务。")
+            QMessageBox.information(self, "复制复合动作", "请先选择一个复合动作。")
             return
         data = deep_copy(self._compound_library[source_name])
         candidate = self._unique_copy_name(source_name, self._compound_library)
@@ -1320,23 +1238,22 @@ class TaskManagerWidget(BackgroundTaskOwner, QWidget):
         name = item.data(Qt.ItemDataRole.UserRole) if item else None
         data = self._compound_library.get(str(name or ""))
         if data is None:
-            QMessageBox.information(self, "编辑复合任务", "请先选择一个复合任务。")
+            QMessageBox.information(self, "编辑复合动作", "请先选择一个复合动作。")
             return
         self._load_compound_editor(data)
 
     def _delete_compound(self) -> None:
-        if not self._resolve_unsaved_changes("删除复合任务"):
-            return
+        self._flush_pending_edits()
         item = self.compound_list.currentItem()
         raw_name = item.data(Qt.ItemDataRole.UserRole) if item else None
         name = str(raw_name or "")
         if name not in self._compound_library:
-            QMessageBox.information(self, "删除复合任务", "请先选择一个复合任务。")
+            QMessageBox.information(self, "删除复合动作", "请先选择一个复合动作。")
             return
         if not self._delete_file(
             self.base_directory / "config" / "actions" / f"{name}.json",
-            "删除复合任务",
-            "复合任务",
+            "删除复合动作",
+            "复合动作",
             name,
         ):
             return
@@ -1349,11 +1266,24 @@ class TaskManagerWidget(BackgroundTaskOwner, QWidget):
 
     @staticmethod
     def _replace_compound_reference(value: Any, old_name: str, new_name: str) -> bool:
+        """把动作树里对 ``old_name`` 的引用改写成 ``new_name``。
+
+        两种引用形态都要处理：复合动作的 ``name`` 字段，以及分支的
+        ``cases[].then``（同样存复合动作名）。漏掉后者会让改名后
+        分支指向一个不存在的复合动作，整个任务在加载期被判为损坏。
+        """
+
         changed = False
         if isinstance(value, dict):
             if value.get("type") == COMPOUND_TYPE and value.get("name") == old_name:
                 value["name"] = new_name
                 changed = True
+            cases = value.get("cases")
+            if isinstance(cases, list):
+                for case in cases:
+                    if isinstance(case, dict) and case.get("then") == old_name:
+                        case["then"] = new_name
+                        changed = True
             for child in value.values():
                 if TaskManagerWidget._replace_compound_reference(
                     child, old_name, new_name
@@ -1370,6 +1300,12 @@ class TaskManagerWidget(BackgroundTaskOwner, QWidget):
     def _compound_reference_updates(
         self, old_name: str, new_name: str
     ) -> list[tuple[str, dict[str, Any], dict[str, Any], Path | None]]:
+        """找出所有引用 ``old_name`` 的任务与复合动作。
+
+        复合动作之间可以互相引用（分支的 then），改名时必须连这些
+        文件一起改写，否则被引用的名字会悬空。
+        """
+
         updates: list[tuple[str, dict[str, Any], dict[str, Any], Path | None]] = []
         for task_id, original in self._tasks.items():
             candidate = deep_copy(original)
@@ -1381,6 +1317,21 @@ class TaskManagerWidget(BackgroundTaskOwner, QWidget):
                     original,
                     candidate,
                     self._task_path_for_id(task_id),
+                )
+            )
+        actions_directory = self.base_directory / "config" / "actions"
+        for library_name, original in self._compound_library.items():
+            if library_name in {old_name, new_name} or "error" in original:
+                continue
+            candidate = deep_copy(original)
+            if not self._replace_compound_reference(candidate, old_name, new_name):
+                continue
+            updates.append(
+                (
+                    library_name,
+                    original,
+                    candidate,
+                    actions_directory / f"{library_name}.json",
                 )
             )
         return updates
@@ -1426,18 +1377,18 @@ class TaskManagerWidget(BackgroundTaskOwner, QWidget):
             QMessageBox.warning(
                 self,
                 "无法保存",
-                "复合任务名只能包含字母、数字、下划线和短横线，且以字母或数字开头。",
+                "复合动作名只能包含字母、数字、下划线和短横线，且以字母或数字开头。",
             )
             return False
         if not isinstance(steps, list) or not steps:
-            QMessageBox.warning(self, "无法保存", "复合任务 steps 必须是非空列表。")
+            QMessageBox.warning(self, "无法保存", "复合动作 steps 必须是非空列表。")
             return False
         action_path = self.base_directory / "config" / "actions" / f"{name}.json"
         if previous_name != name and (
             name in self._compound_library or action_path.exists()
         ):
             QMessageBox.warning(
-                self, "无法保存", f"复合任务名已存在：{name}，请改名后重试。"
+                self, "无法保存", f"复合动作名已存在：{name}，请改名后重试。"
             )
             return False
         if previous_name and previous_name in self._compound_library:
@@ -1456,11 +1407,13 @@ class TaskManagerWidget(BackgroundTaskOwner, QWidget):
         )
         written_references: list[tuple[Path, dict[str, Any]]] = []
         try:
-            for task_id, original, updated, task_path in reference_updates:
-                if task_path is None or task_id in self._task_state.unsaved:
+            for entry_id, original, updated, entry_path in reference_updates:
+                if entry_path is None:
                     continue
-                write_json_file(task_path, updated)
-                written_references.append((task_path, original))
+                if entry_id in self._tasks and entry_id in self._task_state.unsaved:
+                    continue
+                write_json_file(entry_path, updated)
+                written_references.append((entry_path, original))
             write_json_file(action_path, data)
         except OSError as exc:
             for task_path, original in written_references:
@@ -1484,8 +1437,11 @@ class TaskManagerWidget(BackgroundTaskOwner, QWidget):
         if previous_name and previous_name != name:
             self._compound_library.pop(previous_name, None)
             self._compound_state.unsaved.discard(previous_name)
-        for task_id, _original, updated, _task_path in reference_updates:
-            self._tasks[task_id] = updated
+        for entry_id, _original, updated, _entry_path in reference_updates:
+            if entry_id in self._tasks:
+                self._tasks[entry_id] = updated
+            else:
+                self._compound_library[entry_id] = updated
         self._compound_state.unsaved.discard(name)
         self._compound_library[name] = data
         self._compound_state.selected = name
@@ -1583,7 +1539,6 @@ class TaskManagerWidget(BackgroundTaskOwner, QWidget):
         self._embedded.mode = mode
         self._embedded.index = index
         self._embedded.return_panel = return_panel
-        self._embedded.original = deep_copy(initial or {})
         allow_compound = mode == "task_action"
         self.embedded_action_editor._allow_compound = allow_compound
         self.embedded_action_editor._compound_library = dict(self._compound_library)
@@ -1594,128 +1549,13 @@ class TaskManagerWidget(BackgroundTaskOwner, QWidget):
             self.embedded_action_editor.load_data(initial)
         finally:
             self._suspend_dirty = False
+        # 基线取「载入后的表单快照」，而不是刚传进来的 initial：新建动作的
+        # initial 是空字典，而表单按规格填好了默认值（点击 = UI/文本/精确），
+        # 拿空字典当基线会让「什么都没改」也被判成有改动，点返回时就会去
+        # 提交这个空表单并弹出「目标文本不能为空」。
+        self._embedded.original = self.embedded_action_editor.snapshot_data()
         self.editor_stack.setCurrentWidget(self.embedded_action_editor_panel)
         self._update_operation_bar()
-
-    def _open_branch_steps_editor(
-        self,
-        key: str,
-        steps: list[dict[str, Any]],
-    ) -> None:
-        action_data = self.embedded_action_editor.snapshot_data()
-        action_data[key] = deep_copy(steps) if isinstance(steps, list) else []
-        self._embedded.branch_stack.append(
-            {
-                "key": key,
-                "action_data": action_data,
-                "steps": (deep_copy(steps) if isinstance(steps, list) else []),
-                "original_steps": (deep_copy(steps) if isinstance(steps, list) else []),
-                # 打开分支前的编辑上下文。返回时必须恢复，否则多层嵌套
-                # 下提交目标会错位（内层修改写不回任务动作）。
-                "parent_mode": self._embedded.mode,
-                "parent_index": self._embedded.index,
-                "parent_original": self._embedded.original,
-            }
-        )
-        self.embedded_branch_steps_editor.load_steps(
-            self._embedded.branch_stack[-1]["steps"]
-        )
-        self.editor_stack.setCurrentWidget(self.embedded_branch_steps_editor_panel)
-        self._update_operation_bar()
-
-    def _restore_branch_parent(self, context: dict[str, Any]) -> None:
-        """恢复拥有该分支的动作编辑器上下文。"""
-
-        self._embedded.mode = context.get("parent_mode")
-        # context 由 _open_branch_editor 构建，parent_index 键必然存在。
-        self._embedded.index = context["parent_index"]
-        self._embedded.original = context.get("parent_original")
-
-    def _on_branch_steps_saved(self, steps: list[dict[str, Any]]) -> None:
-        if self._embedded.branch_stack:
-            context = self._embedded.branch_stack.pop()
-            context["action_data"][context["key"]] = deep_copy(steps)
-            self._restore_branch_parent(context)
-            self._suspend_dirty = True
-            try:
-                self.embedded_action_editor.load_data(context["action_data"])
-            finally:
-                self._suspend_dirty = False
-            self._mark_dirty()
-        self.editor_stack.setCurrentWidget(self.embedded_action_editor_panel)
-        self._update_operation_bar()
-
-    def _on_branch_steps_cancelled(self) -> None:
-        if self._embedded.branch_stack:
-            context = self._embedded.branch_stack.pop()
-            self._restore_branch_parent(context)
-            self._suspend_dirty = True
-            try:
-                self.embedded_action_editor.load_data(context["action_data"])
-            finally:
-                self._suspend_dirty = False
-        self.editor_stack.setCurrentWidget(self.embedded_action_editor_panel)
-        self._update_operation_bar()
-
-    def _add_branch_step(self) -> None:
-        if self._embedded.branch_stack:
-            self._embedded.branch_stack[-1]["steps"] = (
-                self.embedded_branch_steps_editor.get_steps()
-            )
-        self._show_embedded_editor(
-            "branch_step",
-            index=-1,
-            initial={},
-            return_panel=self.embedded_branch_steps_editor_panel,
-        )
-
-    def _duplicate_branch_step(self) -> None:
-        row = self.embedded_branch_steps_editor.steps_list.currentRow()
-        steps = self.embedded_branch_steps_editor.get_steps()
-        if row < 0 or row >= len(steps):
-            QMessageBox.information(self, "复制步骤", "请先选择一个步骤。")
-            return
-        steps.insert(row + 1, deep_copy(steps[row]))
-        self.embedded_branch_steps_editor.load_steps(steps)
-        if self._embedded.branch_stack:
-            self._embedded.branch_stack[-1]["steps"] = deep_copy(steps)
-        self.embedded_branch_steps_editor.steps_list.setCurrentRow(row + 1)
-        self._mark_dirty()
-
-    def _delete_branch_step(self) -> None:
-        row = self.embedded_branch_steps_editor.steps_list.currentRow()
-        steps = self.embedded_branch_steps_editor.get_steps()
-        if row < 0 or row >= len(steps):
-            return
-        del steps[row]
-        self.embedded_branch_steps_editor.load_steps(steps)
-        if self._embedded.branch_stack:
-            self._embedded.branch_stack[-1]["steps"] = deep_copy(steps)
-        self._mark_dirty()
-
-    def _run_single_branch_step(self) -> None:
-        self._run_single_entry(
-            self.embedded_branch_steps_editor.get_steps(),
-            self.embedded_branch_steps_editor.steps_list.currentRow(),
-            name_edit=self.task_name_edit,
-            kind_label="步骤",
-            default_name="单步骤测试",
-        )
-
-    def _edit_branch_step(self, row: int) -> None:
-        if not self._embedded.branch_stack:
-            return
-        context = self._embedded.branch_stack[-1]
-        context["steps"] = self.embedded_branch_steps_editor.get_steps()
-        steps = context["steps"]
-        if row < 0 or row >= len(steps):
-            return
-        self._show_embedded_editor(
-            "branch_step",
-            index=row,
-            initial=steps[row],
-            return_panel=self.embedded_branch_steps_editor_panel,
-        )
 
     def _on_embedded_editor_saved(self, data: dict[str, Any]) -> None:
         return_panel: QWidget | None = None
@@ -1739,17 +1579,6 @@ class TaskManagerWidget(BackgroundTaskOwner, QWidget):
                 self.compound_steps_list.setCurrentRow(self._embedded.index)
             else:
                 self.compound_steps_list.setCurrentRow(len(self._steps_buffer) - 1)
-        elif self._embedded.mode == "branch_step":
-            if self._embedded.branch_stack:
-                context = self._embedded.branch_stack[-1]
-                if self._embedded.index >= 0:
-                    context["steps"][self._embedded.index] = data
-                else:
-                    context["steps"].append(data)
-                self.embedded_branch_steps_editor.load_steps(context["steps"])
-                return_panel = self.embedded_branch_steps_editor_panel
-            else:
-                return_panel = self._embedded.return_panel
         else:
             return_panel = self._embedded.return_panel
         self._embedded.close_editor()
@@ -1777,47 +1606,10 @@ class TaskManagerWidget(BackgroundTaskOwner, QWidget):
         else:
             self.editor_stack.setCurrentIndex(self.left_tabs.currentIndex())
 
-    def _commit_embedded_editors(self) -> bool:
-        """在保存父对象前，逐层提交嵌套的内嵌编辑器。"""
-
-        for _ in range(self._MAX_EMBEDDED_EDITOR_DEPTH):
-            current = self.editor_stack.currentWidget()
-            if current is self.embedded_branch_steps_editor_panel:
-                self._on_branch_steps_saved(
-                    self.embedded_branch_steps_editor.get_steps()
-                )
-                continue
-            if current is self.embedded_action_editor_panel:
-                data = self.embedded_action_editor.collect()
-                if data is None:
-                    return False
-                self._on_embedded_editor_saved(data)
-                continue
-            break
-        # 循环上限只是防御：嵌套超过上限时不能静默丢数据，
-        # 提示用户逐层退出后再保存。
-        if self._embedded.branch_stack or self.editor_stack.currentWidget() in (
-            self.embedded_action_editor_panel,
-            self.embedded_branch_steps_editor_panel,
-        ):
-            QMessageBox.warning(
-                self, "无法保存", "编辑嵌套层级过深，请逐层返回后再保存。"
-            )
-            return False
-        return True
-
     def _leave_embedded_editor(self) -> bool:
         """退出一层内嵌编辑：有改动就静默提交，无改动直接返回。"""
 
         current = self.editor_stack.currentWidget()
-        if current is self.embedded_branch_steps_editor_panel:
-            if self._embedded_editor_has_changes():
-                self._on_branch_steps_saved(
-                    self.embedded_branch_steps_editor.get_steps()
-                )
-            else:
-                self._on_branch_steps_cancelled()
-            return True
         if current is self.embedded_action_editor_panel:
             if self._embedded_editor_has_changes():
                 data = self.embedded_action_editor.collect()
@@ -1830,21 +1622,15 @@ class TaskManagerWidget(BackgroundTaskOwner, QWidget):
             return True
         return False
 
-    def has_unsaved_changes(self) -> bool:
-        """编辑内容由自动保存负责，退出时无需再拦截确认。"""
-        return False
-
     def go_back(self) -> bool:
-        """返回上一层级，同时保护未保存的编辑内容。
+        """返回上一层级。
 
-        返回 True 表示本次返回已被消费（弹出了确认框或退出一层），调用方不应
-        离开本页；返回 False 表示无需保护或未保存修改已处理完毕，可以关闭本页。
+        返回 True 表示本次返回已被消费（退出了内嵌编辑器或查看器），调用方不应
+        离开本页；返回 False 表示没有内嵌层级，可以关闭本页。编辑内容由自动
+        保存落盘，这里不需要确认框。
         """
         current = self.editor_stack.currentWidget()
-        if current in (
-            self.embedded_action_editor_panel,
-            self.embedded_branch_steps_editor_panel,
-        ):
+        if current is self.embedded_action_editor_panel:
             self._leave_embedded_editor()
             return True
         if current in {
@@ -1854,7 +1640,7 @@ class TaskManagerWidget(BackgroundTaskOwner, QWidget):
             self._close_embedded_viewer()
             return True
         if self._dirty:
-            return not self._resolve_unsaved_changes("返回任务管理")
+            self._flush_pending_edits()
         return False
 
     def show_run_viewer(self, task_name: str) -> None:
@@ -2262,7 +2048,7 @@ class TaskManagerWidget(BackgroundTaskOwner, QWidget):
 
         if self._task_toast is not None:
             self._task_toast.close()
-        popup = CapsuleToast(self, "error", title)
+        popup = CapsuleToast(self, "error", f"{title}：{message}")
         self._task_toast = popup
         popup.show_timed()
         QTimer.singleShot(
@@ -2300,15 +2086,8 @@ class TaskManagerWidget(BackgroundTaskOwner, QWidget):
         return connect_to_mumu(self.settings)
 
     def _on_editor_tab_changed(self, index: int) -> None:
-        previous_index = self._active_tab_index
-        if index != previous_index and not self._resolve_unsaved_changes(
-            "切换任务类型", tab_index=previous_index
-        ):
-            self.left_tabs.blockSignals(True)
-            self.left_tabs.setCurrentIndex(previous_index)
-            self.left_tabs.blockSignals(False)
-            self._update_operation_bar()
-            return
+        if index != self._active_tab_index:
+            self._flush_pending_edits(tab_index=self._active_tab_index)
         self._active_tab_index = index
         self.editor_stack.setCurrentIndex(index)
         if (
@@ -2344,18 +2123,8 @@ class TaskManagerWidget(BackgroundTaskOwner, QWidget):
             "            QFrame#taskManagerRightPanel {\n"
             f"                background: {_t.SURFACE_CARD};\n"
             "            }\n"
-            "            QLabel#taskManagerDirtyLabel {\n"
-            f"                color: {_t.WARN_TEXT};\n"
-            f"                font-size: {_t.FONT_XS}px;\n"
-            f"                font-weight: {_t.WEIGHT_BOLD};\n"
-            "                padding: 0 2px;\n"
-            "            }\n"
             + _theme_qss.PANEL_DIVIDER_QSS
-            + "            QFrame#taskManagerHLine {\n"
-            f"                background: {_t.BORDER_SOFT};\n"
-            "                border: none;\n"
-            "            }\n"
-            "            QTabWidget#taskManagerTabs::pane {\n"
+            + "            QTabWidget#taskManagerTabs::pane {\n"
             "                border: none;\n"
             "                background: transparent;\n"
             "            }\n"
@@ -2382,7 +2151,6 @@ class TaskManagerWidget(BackgroundTaskOwner, QWidget):
             "            }\n"
             + _theme_qss.SECTION_QSS
             + _theme_qss.CARD_TITLE_QSS
-            + _theme_qss.OCR_FEEDBACK_QSS
             + f"            QFormLayout QLabel {{ color: {_t.TEXT_LABEL}; font-size: {_t.FONT_SM}px; }}\n"
             + _theme_qss.MESSAGE_BOX_QSS
             + _theme_qss.SCROLLBAR_QSS

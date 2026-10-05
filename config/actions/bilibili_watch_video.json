@@ -1,0 +1,65 @@
+{
+  "name": "bilibili_watch_video",
+  "steps": [
+    {
+      "interval_seconds": 1,
+      "locate": "ocr",
+      "match_mode": "exact",
+      "texts": [
+        "去观看"
+      ],
+      "timeout_seconds": 30,
+      "type": "click"
+    },
+    {
+      "seconds": 5,
+      "type": "wait"
+    },
+    {
+      "interval_seconds": 1,
+      "locate": "ocr",
+      "match_mode": "fuzzy",
+      "texts": [
+        "%看至第%集%"
+      ],
+      "timeout_seconds": 30,
+      "type": "click"
+    },
+    {
+      "seconds": 5,
+      "type": "wait"
+    },
+    {
+      "seconds": 60,
+      "type": "wait"
+    },
+    {
+      "type": "back"
+    },
+    {
+      "seconds": 2,
+      "type": "wait"
+    },
+    {
+      "type": "back"
+    },
+    {
+      "type": "branch",
+      "locate": "ocr",
+      "match_mode": "exact",
+      "texts": [
+        "已领取",
+        "已领取√",
+        "领取"
+      ],
+      "timeout_seconds": 30,
+      "interval_seconds": 1,
+      "cases": [
+        {
+          "equals": "领取",
+          "then": "bilibili_claim_reward"
+        }
+      ]
+    }
+  ]
+}

@@ -20,7 +20,6 @@
     {
       "type": "click",
       "timeout_seconds": 20,
-      "retries": 2,
       "locate": "ui",
       "target": "resource_id",
       "resource_id": "com.max.xiaoheihe:id/epoxy_model_group_child_container"
@@ -28,7 +27,6 @@
     {
       "type": "click",
       "timeout_seconds": 15,
-      "retries": 2,
       "locate": "ui",
       "target": "resource_id",
       "resource_id": "com.max.xiaoheihe:id/iv_appbar_action_button"
@@ -36,7 +34,6 @@
     {
       "type": "click",
       "timeout_seconds": 20,
-      "retries": 2,
       "locate": "ui",
       "target": "text",
       "texts": ["QQ"],
@@ -45,7 +42,6 @@
     {
       "type": "click",
       "timeout_seconds": 20,
-      "retries": 2,
       "locate": "ui",
       "target": "text",
       "texts": ["转发群"],
@@ -54,7 +50,6 @@
     {
       "type": "click",
       "timeout_seconds": 20,
-      "retries": 2,
       "locate": "ui",
       "target": "text",
       "texts": ["发送"],
@@ -68,7 +63,6 @@
       "type": "capture_screenshot"
     },
     {
-      "retries": 2,
       "type": "click",
       "timeout_seconds": 15,
       "locate": "ui",

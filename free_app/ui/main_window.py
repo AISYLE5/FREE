@@ -1189,15 +1189,6 @@ class MainWindow(QMainWindow):
 
     # ------------------------------------------------------------------ 退出
 
-    def _confirm_exit_with_unsaved_manager_changes(self) -> bool:
-
-        manager = self._task_manager_widget
-
-        if manager is None or not manager.has_unsaved_changes():
-            return True
-
-        return confirm(self, "未保存的修改", "任务管理器中有未保存的修改，确定退出吗？")
-
     def _confirm_exit_with_unsaved_settings_changes(self) -> bool:
 
         settings_widget = self._settings_widget
@@ -1208,11 +1199,6 @@ class MainWindow(QMainWindow):
         return confirm(self, "未保存的修改", "设置中有未保存的修改，确定退出吗？")
 
     def closeEvent(self, event: QCloseEvent) -> None:
-
-        if not self._confirm_exit_with_unsaved_manager_changes():
-            event.ignore()
-
-            return
 
         if not self._confirm_exit_with_unsaved_settings_changes():
             event.ignore()

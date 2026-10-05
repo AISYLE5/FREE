@@ -109,16 +109,45 @@ flowchart TD
 本文不罗列。
 
 **复合动作**在加载期展开（`config.loader._expand_action`），因此引擎只认识原子动作。
-展开支持 `${var}` 占位符（含列表拼接与类型还原）、循环引用检测、外层 `retries` 下放。
+展开支持 `${var}` 占位符（含列表拼接与类型还原）、循环引用检测。
 
-**上下文变量**：`detect` 写入 `<var>` / `_found` / `_coord`（命中文本中心坐标）/ `_count`；
-`if` 与 `loop_until` 读它们做分支与循环，`_coord` 可被后续动作用于 OCR 定位点击。
+复合动作不接受 `retries`：它本身不执行，重试由内部每个步骤各自的「失败后重试(次)」
+负责。早期版本在这里提供一个下放值，它在界面上不显示、语义又与步骤自己的值叠加，
+容易两头都配却只生效一个，因此连同下放逻辑一起删除。
+
+**上下文变量**：检测结果写入内部变量 `_branch_match` / `_swipe_until_match`
+及其 `_found` / `_coord`（命中文本中心坐标）/ `_count`。这些名字只由引擎写、只由
+引擎读，不出现在参数与配置里——用户接触到的只有 `branch` 的分支表与
+`swipe_until` 的"滑到看见目标为止"。
+
+**`branch` 只有一条语义：未命中即静默跳过。** 它把「检测」和「按命中的文本分派」
+合成一步，命中哪条就跑哪个分支；没命中是界面的众多正常状态之一，不是错误，
+所以既不报错也不执行任何分支——因此也不提供「否则」分支。要表达「没领取就点一下」，
+把「领取」本身列进 `texts` 即可。
+
+判定命中与否看的是 `_found` 标志而不是文本比较：超时路径会把命中文本写成空串，
+若用字符串比较，一条 `equals` 为空的 case 会被当成「否则」意外命中。校验层同样
+禁止空 `equals`，两处约束指向同一个语义。
 
 **默认值**：`effective_parameters()` 填充文档化默认值，但不覆盖用户显式值，是引擎执行期
 解析的唯一入口。
 
-**两级重试**：动作级（`retries`，失败且还有次数时先 `adb reconnect()` 再等 1 秒）；
+**两级重试**：动作级（`retries`，界面标签为「失败后重试(次)」，默认 2 次；
+失败且还有次数时先 `adb reconnect()` 再等 1 秒）；
 任务级（批量模式按 `task_execution_counts`，成功即停，重试前做 App 清理与 ADB 重连）。
+动作级重试只挂在 `action_schema.RETRYABLE_TYPES`（`stop` / `back` / `swipe`）上——
+也就是「一次 ADB 调用」的动作：失败即设备或命令层面掉了，重连后再发一次是干净的。
+自带等待或次数上限的动作一律不提供 `retries`，否则界面上的数字会和实际行为对不上：
+
+- `click` 失败是「超时内没找到目标」，重试等于把 `timeout_seconds` 乘 `retries + 1`；
+- `swipe_until` 失败是「滑动 `max_iterations` 次仍没找到」，重试会把用户设的上限乘掉；
+- `branch` 的失败来自内部子步骤，重试会把已经跑成功的子步骤再跑一遍；
+- `launch` / `stop` / `back` / `swipe` 都是「发一条 ADB 命令就收尾」，
+  共用同一个 `retries`；`launch` / `stop` 另有 `wait_seconds`（默认 5 秒），
+  在命令之后等系统缓过来——拉起/杀掉进程是异步的，不等就抓 UI 树会读到残留界面；
+  `wait` 只被停止请求打断，永远走不到重试分支；`capture_screenshot` 也带
+  「失败后重试(次)」，但它在处理器内部重试——截图吞掉失败、从不抛错，
+  外层重试没有机会触发。耗尽后只记日志，不让截图问题拖垮整个任务。
 
 **停止语义**：`request_stop()` 置位 `threading.Event`；引擎在动作前后、轮询循环内、
 `_sleep()` 的 0.2 秒分片里检查，命中抛 `StopRequested`，由 `run()` 捕获并返回 `RunStatus.STOPPED`。
@@ -136,8 +165,8 @@ flowchart TD
 **「今日完成」的写入点在 UI 侧**：`MainWindow` 收到 `RunStatus.SUCCESS` 后才调 `mark_completed()`，
 worker 保持「只执行、不写状态文件」。读取点两个，都只看日历日：
 
-- 执行过滤——「执行全部」时若开了 `respect_today_completion`，把当天已完成的作为
-  `exclude_task_ids` 传给 `batch_tasks_to_run()`。单任务「执行」不做这层过滤。
+- 执行过滤——「执行全部」把当天已完成的作为 `exclude_task_ids` 传给
+  `batch_tasks_to_run()`。该行为固定生效，没有对应设置项；单任务「执行」不做这层过滤。
 - 列表标记——`_apply_today_completion_states()` 是双向的：已完成的标「今日已完成」，
   先前标过但现在（被重置或跨天）不算完成的退回「待执行」。它只降级 `completed_today`，
   不碰真实运行结果。

@@ -23,18 +23,18 @@
       "seconds": 3
     },
     {
-      "retries": 2,
       "type": "click",
       "timeout_seconds": 15,
       "locate": "ui",
       "target": "text",
-      "texts": ["视频,%"],
+      "texts": [
+        "视频,%"
+      ],
       "match_mode": "fuzzy"
     },
     {
       "type": "click",
       "timeout_seconds": 20,
-      "retries": 2,
       "locate": "ui",
       "target": "resource_id",
       "resource_id": "tv.danmaku.bili:id/frame_share"
@@ -42,28 +42,31 @@
     {
       "type": "click",
       "timeout_seconds": 20,
-      "retries": 2,
       "locate": "ui",
       "target": "text",
-      "texts": ["QQ"],
+      "texts": [
+        "QQ"
+      ],
       "match_mode": "exact"
     },
     {
       "type": "click",
       "timeout_seconds": 20,
-      "retries": 2,
       "locate": "ui",
       "target": "text",
-      "texts": ["转发群"],
+      "texts": [
+        "转发群"
+      ],
       "match_mode": "fuzzy"
     },
     {
       "type": "click",
       "timeout_seconds": 20,
-      "retries": 2,
       "locate": "ui",
       "target": "text",
-      "texts": ["发送"],
+      "texts": [
+        "发送"
+      ],
       "match_mode": "exact"
     },
     {
@@ -74,7 +77,6 @@
       "type": "capture_screenshot"
     },
     {
-      "retries": 2,
       "type": "click",
       "timeout_seconds": 15,
       "locate": "ui",

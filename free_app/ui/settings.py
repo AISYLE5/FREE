@@ -326,6 +326,9 @@ class SettingsDialog(BackgroundTaskOwner, QDialog):
         self._smtp_port_edited = False
         self._mumu_index_loaded: int | None = None
         self._loading_settings = False
+        # 页面一旦关闭（保存或放弃），后台回调仍可能改动控件（例如刷新 MuMu
+        # 实例列表会重建下拉项）；那些改动不能把已经放弃的编辑又写进磁盘。
+        self._page_closed = False
         # 字段变动后延迟落盘，避免每次按键都写文件。
         self._autosave_timer = QTimer(self)
         self._autosave_timer.setSingleShot(True)
@@ -542,6 +545,7 @@ class SettingsDialog(BackgroundTaskOwner, QDialog):
 
         self._reload_tasks()
         self._discard_confirmed = False
+        self._page_closed = False
         self._smtp_port_edited = False
         self._load_setting_values()
         self.ocr_panel.refresh_values()
@@ -554,6 +558,9 @@ class SettingsDialog(BackgroundTaskOwner, QDialog):
         raw_tasks, _config_errors = load_task_directory(tasks_directory)
         self.tasks = order_tasks(raw_tasks, self.settings.get("task_order"))
         self.completion_panel.rebuild_rows()
+        # 重建会丢掉旧下拉框连同它的信号连接：不重新挂接，改执行次数就既不会
+        # 触发自动保存、也不会清掉脏标记，返回时就会误报"设置尚未保存"。
+        self._wire_execution_combos()
 
     def has_unsaved_changes(self) -> bool:
         return self._has_unsaved_changes()
@@ -572,6 +579,9 @@ class SettingsDialog(BackgroundTaskOwner, QDialog):
         ):
             event.ignore()
             return
+        # 关窗后同样不能再落盘：与 reject 一致，先掐掉挂起的防抖保存。
+        self._page_closed = True
+        self._autosave_timer.stop()
         super().closeEvent(event)
 
     def _load_setting_values(self) -> None:
@@ -627,18 +637,32 @@ class SettingsDialog(BackgroundTaskOwner, QDialog):
             combo.currentIndexChanged.connect(self._on_field_changed)
         for edit in edits:
             edit.textChanged.connect(self._on_field_changed)
-        for combo in self.completion_panel.execution_combos.values():
-            combo.currentIndexChanged.connect(self._on_field_changed)
+        self._wire_execution_combos()
         for radio in self.ocr_panel.model_radios.values():
             radio.toggled.connect(self._on_field_changed)
 
+    def _wire_execution_combos(self) -> None:
+        """给「任务执行」页的执行次数下拉框挂接自动保存。
+
+        这些下拉框会随任务列表重建全部换新，因此每次重建后都要重新挂接；
+        用控件属性做标记，重复调用不会连出第二条连接。
+        """
+
+        for combo in self.completion_panel.execution_combos.values():
+            if combo.property("_free_autosave_wired"):
+                continue
+            combo.currentIndexChanged.connect(self._on_field_changed)
+            combo.setProperty("_free_autosave_wired", True)
+
     def _on_field_changed(self, *_args: Any) -> None:
-        if self._loading_settings:
+        if self._loading_settings or self._page_closed:
             return
         self._autosave_timer.start()
 
     def _autosave(self) -> None:
         """防抖后静默落盘并通知主窗口，不关闭设置页。"""
+        if self._page_closed:
+            return
         original_warning = QMessageBox.warning
         QMessageBox.warning = staticmethod(lambda *args, **kwargs: None)
         try:
@@ -711,6 +735,11 @@ class SettingsDialog(BackgroundTaskOwner, QDialog):
     def reject(self) -> None:
         if self._has_unsaved_changes() and not self._confirm_discard():
             return
+        # 确认「放弃更改」之后不能再把这次编辑落盘：调用 reject 前可能已经
+        # 排上了防抖保存（用户在 600ms 内就点了返回），这里必须先取消；并且
+        # 页面关闭后后台回调引起的控件变动也不该再触发保存。
+        self._page_closed = True
+        self._autosave_timer.stop()
         self._discard_confirmed = True
         super().reject()
 
@@ -738,12 +767,26 @@ class SettingsDialog(BackgroundTaskOwner, QDialog):
         下拉框选项经回调重建。
         """
 
-        self.mumu_vm_index_combo.clear()
+        # 重建选项是程序行为，不是用户改动：不屏蔽信号的话，clear()/addItem()
+        # 都会触发 currentIndexChanged，进而排队一次自动保存，把「只是打开
+        # 设置页」当成编辑，还会把回落到 0 的实例编号写进磁盘。
+        self._rebuild_vm_index_options(lambda: self.mumu_vm_index_combo.clear())
+
         self.spawn_background(
             lambda: self._query_mumu_instances(),
             self._apply_mumu_instances,
             lambda _message: self._apply_mumu_instances({}),
         )
+
+    def _rebuild_vm_index_options(self, rebuild: Callable[[], None]) -> None:
+        """在屏蔽信号的前提下重建实例下拉框，避免程序改动被当成用户编辑。"""
+
+        combo = self.mumu_vm_index_combo
+        blocked = combo.blockSignals(True)
+        try:
+            rebuild()
+        finally:
+            combo.blockSignals(blocked)
 
     def _query_mumu_instances(self) -> dict[int, str]:
         """:meth:`_refresh_mumu_instances` 的后台半程。"""
@@ -758,29 +801,36 @@ class SettingsDialog(BackgroundTaskOwner, QDialog):
         """GUI 线程半程：按查询结果重建下拉框选项。"""
         selected_index = self.mumu_vm_index_combo.currentData()
         valid = instances if isinstance(instances, dict) else {}
-        if valid:
-            for index in sorted(valid):
-                name = valid[index]
-                label = f"#{index} {name}" if name != str(index) else f"#{index}"
-                self.mumu_vm_index_combo.addItem(label, index)
-        else:
-            for index in range(10):
-                self.mumu_vm_index_combo.addItem(f"默认 #{index}", index)
+
+        def rebuild() -> None:
+            if valid:
+                for index in sorted(valid):
+                    name = valid[index]
+                    label = f"#{index} {name}" if name != str(index) else f"#{index}"
+                    self.mumu_vm_index_combo.addItem(label, index)
+            else:
+                for index in range(10):
+                    self.mumu_vm_index_combo.addItem(f"默认 #{index}", index)
+
+        self._rebuild_vm_index_options(rebuild)
 
         preferred = (
             int(self.settings.get("mumu_vm_index", 0))
             if selected_index is None
             else int(selected_index)
         )
-        found = self.mumu_vm_index_combo.findData(preferred)
-        if found >= 0:
-            self._mumu_index_loaded = preferred
-            self.mumu_vm_index_combo.setCurrentIndex(found)
-        else:
-            # 保存的实例编号不在当前列表：控件回退到 0，
-            # “未保存检测”以回退值为基准，避免加载即误报。
-            self._mumu_index_loaded = None
-            self.mumu_vm_index_combo.setCurrentIndex(0)
+        def select() -> None:
+            found = self.mumu_vm_index_combo.findData(preferred)
+            if found >= 0:
+                self._mumu_index_loaded = preferred
+                self.mumu_vm_index_combo.setCurrentIndex(found)
+            else:
+                # 保存的实例编号不在当前列表：控件回退到 0，
+                # “未保存检测”以回退值为基准，避免加载即误报。
+                self._mumu_index_loaded = None
+                self.mumu_vm_index_combo.setCurrentIndex(0)
+
+        self._rebuild_vm_index_options(select)
 
     def _cli_path_for_refresh(self) -> Path | None:
         """返回用于查询实例的 CLI 路径；无从推导时返回 ``None``。

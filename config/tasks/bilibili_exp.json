@@ -13,16 +13,16 @@
     {
       "type": "click",
       "timeout_seconds": 30,
-      "retries": 2,
       "locate": "ui",
       "target": "text",
-      "texts": ["我的"],
+      "texts": [
+        "我的"
+      ],
       "match_mode": "exact"
     },
     {
       "type": "click",
       "timeout_seconds": 30,
-      "retries": 2,
       "locate": "ui",
       "target": "resource_id",
       "resource_id": "tv.danmaku.bili:id/mine_vip_layout_refactoring"
@@ -32,19 +32,20 @@
       "type": "compound"
     },
     {
-      "name": "ocr_claim_or_watch",
+      "name": "bilibili_ocr_claim_or_watch",
       "type": "compound"
     },
     {
       "interval_seconds": 1,
       "locate": "ocr",
       "match_mode": "exact",
-      "retries": 2,
       "skip_if_texts": [
         "已领取",
         "已领取√"
       ],
-      "texts": ["领取"],
+      "texts": [
+        "领取"
+      ],
       "timeout_seconds": 15,
       "type": "click"
     },

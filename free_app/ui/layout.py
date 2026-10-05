@@ -6,7 +6,7 @@ from collections.abc import Callable
 from typing import Any, NamedTuple
 
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QFontMetrics, QIntValidator
+from PySide6.QtGui import QIntValidator
 from PySide6.QtWidgets import (
     QFrame,
     QGridLayout,
@@ -34,7 +34,6 @@ from free_app.ui.theme import (
     BUTTON_WIDTH_NARROW,
     COMBO_WIDTH_NARROW,
     CONTROL_HEIGHT,
-    CONTROL_HEIGHT_COMPACT,
     GAP_SM,
 )
 from free_app.ui.theme_qss import (

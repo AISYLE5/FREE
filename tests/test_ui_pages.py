@@ -8,11 +8,18 @@ from datetime import datetime
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
+from free_app.core.helpers import deep_copy
 from free_app.services.task_completions import load_completions, mark_completed
 from free_app.ui.completion_panel import CompletionPanel
 from free_app.ui.settings import SettingsDialog, create_embedded_dialog
 from free_app.ui.task_manager import TaskManagerPage
-from PySide6.QtCore import Qt
+from PySide6.QtCore import (
+    QEvent,
+    QPointF,
+    Qt,
+)
+from PySide6.QtGui import QMouseEvent
+from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QListWidget
 
 from tests.helpers import PROJECT_ROOT
@@ -126,6 +133,48 @@ class SettingsDialogTests(PageTestCase):
         self.assertIsNotNone(dialog.ocr_panel)
         self.assertIsNotNone(dialog.completion_panel)
 
+    def test_rebuilding_instance_options_does_not_count_as_an_edit(self) -> None:
+        # clear()/addItem() 会发 currentIndexChanged；若不屏蔽信号，只是打开
+        # 设置页就会排队一次自动保存，把回落到 0 的实例编号写进磁盘。
+        dialog = self.make_dialog()
+        dialog._autosave_timer.stop()
+        expected = int(dialog.settings.get("mumu_vm_index", 0))
+        dialog._apply_mumu_instances({})
+        self.assertFalse(dialog._autosave_timer.isActive())
+        self.assertFalse(dialog.has_unsaved_changes())
+        self.assertEqual(dialog.settings.get("mumu_vm_index", 0), expected)
+
+    def test_execution_count_edit_is_autosaved_after_rows_are_rebuilt(self) -> None:
+        # 每次打开设置页 refresh_values() 都会重建「任务执行」的行，下拉框
+        # 一并换新；重建后若没重新挂接自动保存，改执行次数既不落盘也不清脏标记，
+        # 点「返回」就会误报「设置尚未保存」。
+        dialog = self.make_dialog()
+        dialog.refresh_values()
+        combo = dialog.completion_panel.execution_combos[next(iter(dialog.tasks)).id]
+        combo.setValue(0)
+        self.assertTrue(dialog._autosave_timer.isActive())
+        dialog._autosave_timer.stop()
+        dialog._autosave()
+        self.assertFalse(dialog.has_unsaved_changes())
+        saved = json.loads(self.settings_path.read_text(encoding="utf-8"))
+        self.assertEqual(saved["task_execution_counts"][next(iter(dialog.tasks)).id], 0)
+
+    def test_discarding_changes_cancels_the_pending_autosave(self) -> None:
+        # 防抖 600ms 内就点「返回」并选择放弃，改动不能被那次挂起的保存写盘。
+        dialog = self.make_dialog()
+        dialog.refresh_values()
+        task_id = next(iter(dialog.tasks)).id
+        dialog.completion_panel.execution_combos[task_id].setValue(0)
+        before = json.loads(self.settings_path.read_text(encoding="utf-8"))
+        with patch("free_app.ui.settings.confirm_dialog", return_value=True):
+            dialog.reject()
+        self.assertFalse(dialog._autosave_timer.isActive())
+        QTest.qWait(800)
+        after = json.loads(self.settings_path.read_text(encoding="utf-8"))
+        self.assertEqual(
+            before.get("task_execution_counts", {}), after.get("task_execution_counts", {})
+        )
+
     def test_clear_output_files_confirms_first(self) -> None:
         dialog = self.make_dialog()
         logs = self.base / "logs"
@@ -233,17 +282,105 @@ class TaskManagerPageTests(PageTestCase):
         page.preload()
         self.assertGreater(page.widget.task_list.count(), 0)
 
+    def test_editor_follows_the_active_tab(self) -> None:
+        page = self.make_page()
+        page.preload()
+        widget = page.widget
+        self.assertEqual(widget.editor_stack.currentIndex(), 0)
+        widget.left_tabs.setCurrentIndex(1)
+        self.assertEqual(widget.editor_stack.currentIndex(), 1)
+        widget.left_tabs.setCurrentIndex(0)
+        self.assertEqual(widget.editor_stack.currentIndex(), 0)
+
+    def test_dragging_across_the_tab_bar_switches_tabs(self) -> None:
+        # 左栏列表按住拖动就能换选中行，分段条也要能拖动切换。
+        page = self.make_page()
+        page.preload()
+        widget = page.widget
+        bar = widget.left_tabs.tabBar()
+        target = bar.tabRect(1).center()
+        QTest.mousePress(
+            bar, Qt.MouseButton.LeftButton, pos=bar.tabRect(0).center()
+        )
+        self.assertEqual(widget.left_tabs.currentIndex(), 0)
+        QApplication.sendEvent(
+            bar,
+            QMouseEvent(
+                QEvent.Type.MouseMove,
+                QPointF(target),
+                QPointF(bar.mapToGlobal(target)),
+                Qt.MouseButton.NoButton,
+                Qt.MouseButton.LeftButton,
+                Qt.KeyboardModifier.NoModifier,
+            ),
+        )
+        # 拖动途中就该切换，而不是等到抬手才判定。
+        self.assertEqual(widget.left_tabs.currentIndex(), 1)
+        self.assertEqual(widget.editor_stack.currentIndex(), 1)
+        QTest.mouseRelease(bar, Qt.MouseButton.LeftButton, pos=target)
+        self.assertEqual(widget.left_tabs.currentIndex(), 1)
+
+    def test_refreshing_the_inactive_list_keeps_the_editor(self) -> None:
+        # 未激活的列表在刷新时也会自动选中首行，不能借此抢占右侧编辑区。
+        page = self.make_page()
+        page.preload()
+        widget = page.widget
+        widget.left_tabs.setCurrentIndex(1)
+        widget._refresh_task_list()
+        self.assertEqual(widget.editor_stack.currentIndex(), 1)
+
     def test_go_back_returns_false_without_an_editor(self) -> None:
         page = self.make_page()
         self.assertFalse(page.go_back())
 
-    def test_edits_do_not_leave_unsaved_state(self) -> None:
-        # 编辑由自动保存落盘，因此不存在"未保存"状态需要拦截退出。
+    def test_back_from_an_untouched_new_action_does_not_validate(self) -> None:
+        # 新建动作的表单会按规格填好默认值（点击 = UI/文本/精确）；基线必须取
+        # 载入后的快照，否则「什么都没填就点返回」会被当成有改动并去提交，
+        # 弹出「目标文本不能为空」。
         page = self.make_page()
         page.preload()
-        self.assertFalse(page.widget.has_unsaved_changes())
+        widget = page.widget
+        widget._new_task()
+        widget._add_current()
+        self.assertFalse(widget._embedded_editor_has_changes())
+        with patch.object(
+            widget.embedded_action_editor, "collect"
+        ) as collect, patch(
+            "free_app.ui.action_editor.QMessageBox.warning"
+        ) as warning:
+            self.assertTrue(widget.go_back())
+        collect.assert_not_called()
+        warning.assert_not_called()
+        self.assertIsNot(
+            widget.editor_stack.currentWidget(), widget.embedded_action_editor_panel
+        )
+
+    def test_back_from_an_edited_new_action_commits_it(self) -> None:
+        page = self.make_page()
+        page.preload()
+        widget = page.widget
+        widget._new_task()
+        widget._add_current()
+        widget.embedded_action_editor._field_widgets["texts"].setText("签到")
+        self.assertTrue(widget._embedded_editor_has_changes())
+        self.assertTrue(widget.go_back())
+        self.assertEqual(widget._actions_buffer[-1]["texts"], ["签到"])
+
+    def test_edits_are_persisted_without_asking(self) -> None:
+        # 编辑由自动保存落盘，切换上下文与退出都不再询问"未保存"。
+        page = self.make_page()
+        page.preload()
         page.widget.task_name_edit.setText("changed")
-        self.assertFalse(page.widget.has_unsaved_changes())
+        page.widget._autosave_now()
+        saved = json.loads(
+            (
+                self.base
+                / "config"
+                / "tasks"
+                / f"{page.widget._task_state.selected}.json"
+            ).read_text(encoding="utf-8")
+        )
+        self.assertEqual(saved["name"], "changed")
 
     def test_saving_a_task_emits_tasks_changed(self) -> None:
         page = self.make_page()
@@ -576,12 +713,41 @@ class TaskManagerEditingTests(PageTestCase):
             self.assertFalse(widget._save_task())
         self.assertFalse((self.tasks_directory() / "valid_id.json").exists())
 
+    def test_renaming_a_compound_rewrites_branch_references(self) -> None:
+        widget = self.make_widget()
+        actions = self.base / "config" / "actions"
+        (actions / "claim.json").write_text(
+            json.dumps({"name": "claim", "steps": [{"type": "back"}]}),
+            encoding="utf-8",
+        )
+        (actions / "flow.json").write_text(
+            json.dumps(
+                {
+                    "name": "flow",
+                    "steps": [
+                        {
+                            "type": "branch",
+                            "texts": ["a"],
+                            "cases": [{"equals": "a", "then": "claim"}],
+                        }
+                    ],
+                }
+            ),
+            encoding="utf-8",
+        )
+        widget.reload()
+        renamed = deep_copy(widget._compound_library["claim"])
+        renamed["name"] = "claim2"
+        self.assertTrue(widget._save_compound(renamed, previous_name="claim"))
+        saved = json.loads((actions / "flow.json").read_text(encoding="utf-8"))
+        self.assertEqual(saved["steps"][0]["cases"][0]["then"], "claim2")
+        self.assertFalse((actions / "claim.json").exists())
+
     def test_duplicate_task_appends_a_copy_suffix(self) -> None:
         widget = self.make_widget()
         source = next(iter(widget._tasks))
         widget._task_state.selected = source
-        with patch.object(widget, "_resolve_unsaved_changes", return_value=True):
-            widget._duplicate_task()
+        widget._duplicate_task()
         self.assertIn(f"{source}_copy", widget._tasks)
 
     def test_delete_task_recycles_the_file_and_updates_the_order(self) -> None:
@@ -590,7 +756,7 @@ class TaskManagerEditingTests(PageTestCase):
         widget._task_state.selected = task_id
         path = self.tasks_directory() / f"{task_id}.json"
         self.assertTrue(path.exists())
-        with patch.object(widget, "_resolve_unsaved_changes", return_value=True), patch(
+        with patch(
             "free_app.ui.task_manager.confirm_dialog", return_value=True
         ), patch("free_app.ui.task_manager.remove_path") as remove:
             widget._delete_task()
@@ -601,7 +767,7 @@ class TaskManagerEditingTests(PageTestCase):
         widget = self.make_widget()
         task_id = next(iter(widget._tasks))
         widget._task_state.selected = task_id
-        with patch.object(widget, "_resolve_unsaved_changes", return_value=True), patch(
+        with patch(
             "free_app.ui.task_manager.confirm_dialog", return_value=False
         ):
             widget._delete_task()

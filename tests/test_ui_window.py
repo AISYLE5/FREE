@@ -325,11 +325,12 @@ class WindowPageTests(MainWindowTestCase):
                 window._save_task_order()
         self.assertEqual(update.call_args.args[1]["task_order"], reversed_ids)
 
-    def test_close_event_asks_about_unsaved_task_manager_changes(self) -> None:
+    def test_close_event_asks_about_unsaved_settings_changes(self) -> None:
+        # 任务管理的编辑由自动保存落盘，退出时只剩设置页还需要确认。
         window = self.make_window()
         window._open_task_manager()
         with patch.object(
-            window, "_confirm_exit_with_unsaved_manager_changes", return_value=False
+            window, "_confirm_exit_with_unsaved_settings_changes", return_value=False
         ) as confirm:
             event = QCloseEvent()
             window.closeEvent(event)
@@ -340,8 +341,6 @@ class WindowPageTests(MainWindowTestCase):
         window = self.make_window()
         event = QCloseEvent()
         with patch.object(
-            window, "_confirm_exit_with_unsaved_manager_changes", return_value=True
-        ), patch.object(
             window, "_confirm_exit_with_unsaved_settings_changes", return_value=True
         ):
             window.closeEvent(event)

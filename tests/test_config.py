@@ -265,6 +265,30 @@ class TaskLoaderTests(unittest.TestCase):
             self.assertEqual(errors, [])
             self.assertEqual([action.type for action in loaded[0].actions], ["back"])
 
+    def test_compound_rejects_retries_instead_of_downshifting(self) -> None:
+        # 复合动作没有自己的重试，也不再把它下放给步骤：重试只由步骤自己配。
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            write_json(
+                base / "actions" / "claim.json",
+                {
+                    "name": "claim",
+                    "steps": [{"type": "back"}, {"type": "wait", "seconds": 1}],
+                },
+            )
+            write_json(
+                base / "tasks" / "demo.json",
+                {
+                    **GOOD_TASK,
+                    "actions": [
+                        {"type": "compound", "name": "claim", "retries": 2}
+                    ],
+                },
+            )
+            with self.assertRaises(ValueError) as caught:
+                load_task_directory(base / "tasks")
+            self.assertIn("compound 不支持参数: retries", str(caught.exception))
+
     def test_compound_problems_are_reported(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             base = Path(directory)
@@ -296,6 +320,70 @@ class TaskLoaderTests(unittest.TestCase):
                 load_task_directory(base / "tasks")
             self.assertIn("复合动作不存在: nope", str(caught.exception))
             self.assertIn("复合动作循环引用", str(caught.exception))
+
+    def test_branch_cases_expand_compound_references(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            write_json(
+                base / "actions" / "claim.json",
+                {"name": "claim", "steps": [{"type": "back"}]},
+            )
+            write_json(
+                base / "tasks" / "demo.json",
+                {
+                    **GOOD_TASK,
+                    "actions": [
+                        {
+                            "type": "branch",
+                            "texts": ["领取"],
+                            "cases": [{"equals": "领取", "then": "claim"}],
+                        }
+                    ],
+                },
+            )
+            loaded, errors = load_task_directory(base / "tasks")
+            self.assertEqual(errors, [])
+            cases = loaded[0].actions[0].parameters["cases"]
+            self.assertEqual(cases, [{"equals": "领取", "then": [{"type": "back"}]}])
+
+    def test_branch_case_reference_to_a_missing_compound_is_reported(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            write_json(
+                base / "tasks" / "demo.json",
+                {
+                    **GOOD_TASK,
+                    "actions": [
+                        {
+                            "type": "branch",
+                            "texts": ["领取"],
+                            "cases": [{"equals": "领取", "then": "nope"}],
+                        }
+                    ],
+                },
+            )
+            with self.assertRaises(ValueError) as caught:
+                load_task_directory(base / "tasks")
+            self.assertIn("分支引用的复合动作不存在: nope", str(caught.exception))
+
+    def test_inline_branch_steps_are_rejected(self) -> None:
+        # 分支只接受复合动作名，内联步骤列表已经取消。
+        task = {
+            **GOOD_TASK,
+            "actions": [
+                {
+                    "type": "branch",
+                    "texts": ["领取"],
+                    "cases": [{"equals": "领取", "then": [{"type": "back"}]}],
+                }
+            ],
+        }
+        with tempfile.TemporaryDirectory() as directory:
+            tasks = Path(directory) / "tasks"
+            write_json(tasks / "demo.json", task)
+            with self.assertRaises(ValueError) as caught:
+                load_task_directory(tasks)
+            self.assertIn("then 不能为空", str(caught.exception))
 
     def test_order_tasks_follows_saved_order_and_appends_new_ones(self) -> None:
         first, second, third = make_task("a"), make_task("b"), make_task("c")

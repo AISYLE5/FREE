@@ -16,7 +16,6 @@ from free_app.ui.theme import (
     BUTTON_WIDTH_NARROW,
     COMBO_WIDTH_NARROW,
     CONTROL_HEIGHT,
-    FONT_TITLE,
     WEIGHT_BOLD,
 )
 

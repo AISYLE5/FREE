@@ -1,6 +1,6 @@
 {
   "id": "hanserclub",
-  "name": "毛怪俱乐部",
+  "name": "示例1",
   "package": "com.hanser.club",
   "actions": [
     {
@@ -14,22 +14,24 @@
       "type": "click",
       "locate": "ui",
       "target": "text",
-      "texts": ["更多"],
+      "texts": [
+        "更多"
+      ],
       "match_mode": "exact",
-      "timeout_seconds": 20,
-      "retries": 2
+      "timeout_seconds": 20
     },
     {
       "type": "click",
       "locate": "ui",
       "target": "text",
-      "texts": ["签到"],
+      "texts": [
+        "签到"
+      ],
       "skip_if_texts": [
         "已签到"
       ],
       "match_mode": "exact",
-      "timeout_seconds": 30,
-      "retries": 2
+      "timeout_seconds": 30
     },
     {
       "type": "wait",

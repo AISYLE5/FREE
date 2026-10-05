@@ -75,7 +75,7 @@ class RunTests(EngineTestCase):
         task = make_task(actions=[Action("click", {"texts": ["签到"], "timeout_seconds": 0})])
         result = engine.run(task)
         self.assertEqual(result.status, RunStatus.FAILED)
-        self.assertEqual(result.failed_step, "点击文本: 签到")
+        self.assertEqual(result.failed_step, "UI 点击文本: 签到")
         self.assertIsNotNone(result.screenshot)
         self.assertTrue(result.screenshot.exists())
 
@@ -153,26 +153,68 @@ class DispatchTests(EngineTestCase):
         engine = self.make_engine(adb)
         engine._current_task = make_task(package="demo.package")
         self.run_action(engine, Action("stop", {}))
-        self.run_action(engine, Action("launch", {"wait_seconds": 0, "launch_attempts": 1}))
+        self.run_action(engine, Action("launch", {"wait_seconds": 0}))
         self.assertEqual(adb.stopped, ["demo.package"])
         self.assertEqual(adb.launched, ["demo.package"])
 
-    def test_launch_retries_until_the_app_is_in_the_foreground(self) -> None:
+    def test_launch_does_not_repeat_when_the_foreground_lags(self) -> None:
+        # 冷启动本来就慢；发成功就不再拉起，等加载交给后续动作。
         adb = FakeAdb()
         adb.launch_sets_foreground = False
+        adb.foreground = "other.package"
         engine = self.make_engine(adb)
         engine._current_task = make_task(package="demo.package")
-        adb.foreground = "other.package"
-        with patch.object(adb, "launch", side_effect=lambda _p: setattr(adb, "foreground", "demo.package")):
-            self.run_action(engine, Action("launch", {"wait_seconds": 0, "launch_attempts": 3}))
-        self.assertTrue(any("启动尝试 1/3" in line for line in self.logs))
+        self.run_action(engine, Action("launch", {"wait_seconds": 0}))
+        self.assertEqual(adb.launched, ["demo.package"])
+        self.assertTrue(any("继续后续动作" in line for line in self.logs))
+
+    def test_stop_retries_after_an_adb_error(self) -> None:
+        # 退出只发一条 force-stop；ADB 掉线时由外层 retries 重连重发。
+        adb = FakeAdb()
+        engine = self.make_engine(adb)
+        engine._current_task = make_task(package="demo.package")
+        calls: list[str] = []
+
+        def flaky(package: str) -> None:
+            calls.append(package)
+            if len(calls) == 1:
+                raise AdbError("device offline")
+
+        with patch.object(adb, "force_stop", side_effect=flaky):
+            engine._run_with_retries(Action("stop", {"retries": 2}))
+        self.assertEqual(calls, ["demo.package", "demo.package"])
+
+    def test_stop_waits_after_killing_the_process(self) -> None:
+        # 杀进程是异步的；不等一下就直接抓 UI 树会读到上一个 App 的残留界面。
+        adb = FakeAdb()
+        engine = self.make_engine(adb)
+        engine._current_task = make_task(package="demo.package")
+        before = self.clock[0]
+        self.run_action(engine, Action("stop", {"wait_seconds": 4}))
+        self.assertAlmostEqual(self.clock[0] - before, 4.0)
+        self.assertEqual(adb.stopped, ["demo.package"])
+
+    def test_launch_retries_after_an_adb_error(self) -> None:
+        adb = FakeAdb()
+        engine = self.make_engine(adb)
+        engine._current_task = make_task(package="demo.package")
+        calls: list[str] = []
+
+        def flaky(package: str) -> None:
+            calls.append(package)
+            if len(calls) == 1:
+                raise AdbError("device offline")
+
+        with patch.object(adb, "launch", side_effect=flaky):
+            engine._run_with_retries(Action("launch", {"wait_seconds": 0, "retries": 2}))
+        self.assertEqual(calls, ["demo.package", "demo.package"])
 
     def test_foreground_probe_failure_does_not_block_launch(self) -> None:
         adb = FakeAdb()
         engine = self.make_engine(adb)
         engine._current_task = make_task(package="demo.package")
         with patch.object(adb, "current_package", side_effect=AdbError("no dumpsys")):
-            self.run_action(engine, Action("launch", {"wait_seconds": 0, "launch_attempts": 3}))
+            self.run_action(engine, Action("launch", {"wait_seconds": 0}))
         self.assertEqual(len(adb.launched), 1)
         self.assertTrue(any("启动后前台读取失败" in line for line in self.logs))
 
@@ -212,8 +254,8 @@ class DetectTests(EngineTestCase):
         engine = self.make_engine(ocr_boxes_client=ocr_boxes("每日签到"))
         engine._detect(
             effective_parameters(
-                "detect",
-                {"texts": ["签到"], "match_mode": "fuzzy", "result_var": "state", "timeout_seconds": 0.01},
+                "branch",
+                {"texts": ["签到"], "match_mode": "fuzzy", "timeout_seconds": 0.01, "result_var": "state", "cases": [{"equals": "签到", "then": [{"type": "back"}]}]},
             )
         )
         self.assertEqual(engine._context["state"], "签到")
@@ -227,44 +269,46 @@ class DetectTests(EngineTestCase):
         engine = self.make_engine(adb)
         engine._detect(
             effective_parameters(
-                "detect",
-                {"locate": "ui", "texts": ["每日签到"], "result_var": "v", "timeout_seconds": 0.01},
+                "branch",
+                {"locate": "ui", "texts": ["每日签到"], "timeout_seconds": 0.01, "result_var": "v", "cases": [{"equals": "每日签到", "then": [{"type": "back"}]}]},
             )
         )
         self.assertEqual(engine._context["v"], "每日签到")
         self.assertEqual(engine._context["v_coord"], (100, 30))
 
-    def test_detect_timeout_raises_or_writes_none(self) -> None:
+    def test_detect_timeout_writes_none_instead_of_raising(self) -> None:
+        # 超时一律按"没有这个状态"处理，任务继续往下跑。
         engine = self.make_engine()
-        with self.assertRaisesRegex(ActionError, "检测超时"):
-            engine._detect(
-                effective_parameters(
-                    "detect", {"texts": ["签到"], "result_var": "v", "timeout_seconds": 0.01}
-                )
-            )
         engine._detect(
             effective_parameters(
-                "detect",
+                "branch",
                 {
                     "texts": ["签到"],
-                    "result_var": "v",
                     "timeout_seconds": 0.01,
-                    "continue_on_timeout": True,
+                    "result_var": "v",
+                    "cases": [{"equals": "签到", "then": [{"type": "back"}]}],
                 },
             )
         )
+        self.assertEqual(engine._context["v"], "")
         self.assertFalse(engine._context["v_found"])
         self.assertEqual(engine._context["v_count"], 0)
 
     def test_ocr_requires_a_client(self) -> None:
         engine = self.make_engine()
-        # 缺客户端是轮询期错误：按超时结束，但原因写在日志里。
-        with self.assertRaisesRegex(ActionError, "检测超时"):
-            engine._detect(
-                effective_parameters(
-                    "detect", {"texts": ["签到"], "result_var": "v", "timeout_seconds": 0.01}
-                )
+        # 缺客户端是轮询期错误：按超时结束并写空值，原因写在日志里。
+        engine._detect(
+            effective_parameters(
+                "branch",
+                {
+                    "texts": ["签到"],
+                    "timeout_seconds": 0.01,
+                    "result_var": "v",
+                    "cases": [{"equals": "签到", "then": [{"type": "back"}]}],
+                },
             )
+        )
+        self.assertFalse(engine._context["v_found"])
 
     def test_malformed_ocr_boxes_are_normalized(self) -> None:
         engine = self.make_engine(
@@ -338,59 +382,115 @@ class ClickTests(EngineTestCase):
 
 
 class BranchTests(EngineTestCase):
-    def test_if_runs_only_the_matching_branch(self) -> None:
-        adb = FakeAdb()
-        engine = self.make_engine(adb)
-        engine._context["v"] = "yes"
-        self.run_action(
-            engine,
-            Action(
-                "if",
-                {
-                    "var": "v",
-                    "equals": "yes",
-                    "then": [{"type": "back"}],
-                    "else": [{"type": "click", "locate": "coordinate", "x": 1, "y": 1}],
-                },
-            ),
-        )
-        self.assertEqual(adb.backs, 1)
-        self.assertEqual(adb.taps, [])
-
     def test_booleans_and_strings_compare_equal(self) -> None:
         adb = FakeAdb()
         engine = self.make_engine(adb)
-        engine._context["v"] = True
-        self.run_action(
+        with patch.object(
             engine,
-            Action("if", {"var": "v", "equals": "true", "then": [{"type": "back"}]}),
-        )
+            "_detect",
+            side_effect=lambda p: (
+                engine._context.__setitem__(p["result_var"], True),
+                engine._context.__setitem__(f"{p['result_var']}_found", True),
+            ),
+        ):
+            self.run_action(
+                engine,
+                Action(
+                    "branch",
+                    {
+                        "texts": ["true"],
+                        "cases": [{"equals": "true", "then": [{"type": "back"}]}],
+                    },
+                ),
+            )
         self.assertEqual(adb.backs, 1)
 
-    def test_loop_until_stops_when_the_condition_matches(self) -> None:
+    def test_removed_loop_action_is_rejected_by_the_engine(self) -> None:
+        # 引擎的处理器表与 ATOMIC_TYPES 在导入期比对；loop_until 已从两者移除，
+        # 旧配置里的它现在必须是明确的「不支持的动作类型」，而不是跑满次数才报错。
+        engine = self.make_engine()
+        with self.assertRaisesRegex(ActionError, "不支持的动作类型: loop_until"):
+            self.run_action(
+                engine, Action("loop_until", {"var": "v", "equals": "x"})
+            )
+
+    def test_branch_runs_only_the_matching_case(self) -> None:
         adb = FakeAdb()
         engine = self.make_engine(adb)
-        steps = [{"type": "back"}]
-        with patch.object(engine, "_run_nested_steps", side_effect=lambda *_a: engine._context.__setitem__("v", "done")):
+        with patch.object(
+            engine,
+            "_detect",
+            side_effect=lambda p: (
+                engine._context.__setitem__(p["result_var"], "领取"),
+                engine._context.__setitem__(f"{p['result_var']}_found", True),
+            ),
+        ):
             self.run_action(
                 engine,
                 Action(
-                    "loop_until",
-                    {"var": "v", "equals": "done", "max_iterations": 3, "steps": steps},
+                    "branch",
+                    {
+                        "locate": "ocr",
+                        "texts": ["领取", "已领取"],
+                        "cases": [
+                            {"equals": "已领取", "then": [{"type": "wait", "seconds": 0}]},
+                            {"equals": "领取", "then": [{"type": "back"}]},
+                        ],
+                    },
                 ),
             )
-        self.assertEqual(engine._context["v"], "done")
+        self.assertEqual(adb.backs, 1)
 
-    def test_loop_until_raises_after_max_iterations(self) -> None:
-        engine = self.make_engine()
-        with self.assertRaisesRegex(ActionError, "超过最大次数"):
+    def test_branch_skips_silently_when_detection_times_out(self) -> None:
+        # 超时路径会把命中的文本写成空串；分支只能看 found 标志，
+        # 否则一条 equals 为空的 case 会被当成「否则」分支意外执行。
+        adb = FakeAdb()
+        engine = self.make_engine(adb)
+        with patch.object(
+            engine,
+            "_detect",
+            side_effect=lambda p: (
+                engine._context.__setitem__(p["result_var"], ""),
+                engine._context.__setitem__(f"{p['result_var']}_found", False),
+            ),
+        ):
             self.run_action(
                 engine,
                 Action(
-                    "loop_until",
-                    {"var": "v", "equals": "x", "max_iterations": 2, "steps": [{"type": "back"}]},
+                    "branch",
+                    {
+                        "locate": "ocr",
+                        "texts": ["领取"],
+                        "cases": [{"equals": "", "then": [{"type": "back"}]}],
+                    },
                 ),
             )
+        self.assertEqual(adb.backs, 0)
+        self.assertTrue(any("未命中任何文本" in line for line in self.logs))
+
+    def test_branch_without_a_match_runs_nothing(self) -> None:
+        adb = FakeAdb()
+        engine = self.make_engine(adb)
+        with patch.object(
+            engine,
+            "_detect",
+            side_effect=lambda p: (
+                engine._context.__setitem__(p["result_var"], "其他"),
+                engine._context.__setitem__(f"{p['result_var']}_found", True),
+            ),
+        ):
+            self.run_action(
+                engine,
+                Action(
+                    "branch",
+                    {
+                        "locate": "ocr",
+                        "texts": ["领取"],
+                        "cases": [{"equals": "领取", "then": [{"type": "back"}]}],
+                    },
+                ),
+            )
+        self.assertEqual(adb.backs, 0)
 
     def test_nested_steps_reject_compound_and_bad_containers(self) -> None:
         engine = self.make_engine()
@@ -414,7 +514,7 @@ class SwipeUntilTests(EngineTestCase):
                     "swipe_until",
                     {
                         "x1": 1, "y1": 2, "x2": 3, "y2": 4,
-                        "texts": ["签到"], "result_var": "v",
+                        "texts": ["签到"],
                         "max_iterations": 3, "timeout_seconds": 0.01,
                     },
                 ),
@@ -431,7 +531,7 @@ class SwipeUntilTests(EngineTestCase):
                     "swipe_until",
                     {
                         "x1": 1, "y1": 2, "x2": 3, "y2": 4,
-                        "texts": ["签到"], "result_var": "v",
+                        "texts": ["签到"],
                         "max_iterations": 3, "timeout_seconds": 0.01,
                     },
                 ),
@@ -448,7 +548,7 @@ class SwipeUntilTests(EngineTestCase):
                         "swipe_until",
                         {
                             "x1": 1, "y1": 2, "x2": 3, "y2": 4,
-                            "texts": ["签到"], "result_var": "v",
+                            "texts": ["签到"],
                             "max_iterations": 2, "timeout_seconds": 0.01,
                         },
                     ),
@@ -462,6 +562,40 @@ class ScreenshotTests(EngineTestCase):
         self.run_action(engine, Action("capture_screenshot", {}))
         self.assertEqual(len(engine._key_screenshots), 1)
         self.assertTrue(engine._key_screenshots[0].exists())
+
+    def test_screenshot_retries_then_succeeds(self) -> None:
+        # 截屏偶发失败（设备忙、ADB 抖动）重发一次往往就好了。
+        adb = FakeAdb()
+        engine = self.make_engine(adb)
+        calls: list[int] = []
+        real = adb.screenshot
+
+        def flaky() -> bytes:
+            calls.append(1)
+            if len(calls) == 1:
+                raise AdbError("no screen")
+            return real()
+
+        with patch.object(adb, "screenshot", side_effect=flaky):
+            self.run_action(engine, Action("capture_screenshot", {"retries": 2}))
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(len(engine._key_screenshots), 1)
+
+    def test_screenshot_gives_up_quietly_after_every_attempt(self) -> None:
+        # 耗尽重试也只记日志：截图是留证据用的，不该让整个任务失败。
+        adb = FakeAdb()
+        engine = self.make_engine(adb)
+        calls: list[int] = []
+
+        def broken() -> bytes:
+            calls.append(1)
+            raise AdbError("no screen")
+
+        with patch.object(adb, "screenshot", side_effect=broken):
+            self.run_action(engine, Action("capture_screenshot", {"retries": 2}))
+        self.assertEqual(len(calls), 3)
+        self.assertEqual(engine._key_screenshots, [])
+        self.assertTrue(any("截图最终失败" in line for line in self.logs))
 
     def test_screenshot_failures_never_break_the_action(self) -> None:
         adb = FakeAdb()

@@ -12,6 +12,7 @@ from free_app.core.action_schema import (
     COMPOUND_TYPE,
     validate_action_params,
 )
+from free_app.core.helpers import deep_copy
 from free_app.core.models import Action, TaskDefinition
 
 
@@ -165,6 +166,59 @@ def load_action_library(directory: Path) -> dict[str, dict[str, Any]]:
     return library
 
 
+def _expand_branch_cases(
+    action: Action,
+    library: dict[str, dict[str, Any]],
+    variables: dict[str, Any],
+    stack: tuple[str, ...],
+) -> tuple[Action, str | None]:
+    """展开 branch 每个 case 的 then 引用。
+
+    cases 是 ``[{equals, then}]``；then 与 if 的分支一样存复合动作名，
+    加载期就地展开成内联步骤，引擎执行时不必再认识复合动作。
+    """
+
+    raw_cases = action.parameters.get("cases")
+    if not isinstance(raw_cases, list):
+        return action, None
+    expanded_cases: list[dict[str, Any]] = []
+    for index, case in enumerate(raw_cases):
+        if not isinstance(case, dict):
+            return action, f"branch cases[{index}] 必须是对象"
+        then = case.get("then")
+        if isinstance(then, str) and then.strip():
+            name = then.strip()
+            definition = library.get(name)
+            if definition is None:
+                return action, f"分支引用的复合动作不存在: {name}"
+            if "error" in definition:
+                return action, f"复合动作 {name} 已损坏: {definition['error']}"
+            if name in stack:
+                return action, f"复合动作循环引用: {' -> '.join((*stack, name))}"
+            steps: list[Action] = []
+            for step in definition["steps"]:
+                if not isinstance(step, dict):
+                    return action, f"复合动作 {name} 的步骤必须是对象"
+                try:
+                    step_action = Action.from_dict(_substitute(step, variables))
+                except ValueError as exc:
+                    return action, f"复合动作 {name} 步骤无效: {exc}"
+                sub_actions, error = _expand_action(
+                    step_action, library, variables, (*stack, name)
+                )
+                if error is not None:
+                    return action, error
+                steps.extend(sub_actions)
+            case = dict(case)
+            case["then"] = [
+                {"type": sub.type, **deep_copy(sub.parameters)} for sub in steps
+            ]
+        expanded_cases.append(case)
+    params = dict(action.parameters)
+    params["cases"] = expanded_cases
+    return replace(action, parameters=params), None
+
+
 def _expand_action(
     action: Action,
     library: dict[str, dict[str, Any]],
@@ -181,10 +235,18 @@ def _expand_action(
         errors = validate_action_params(action.type, action.parameters)
         if errors:
             return [], "；".join(errors)
+        if action.type == "branch":
+            expanded, error = _expand_branch_cases(action, library, variables, stack)
+            if error is not None:
+                return [], error
+            return [expanded], None
         return [action], None
     name = str(action.parameters.get("name", "")).strip()
-    if not name:
-        return [], "复合动作缺少 name"
+    errors = validate_action_params(action.type, action.parameters)
+    if errors:
+        # 复合动作引用的参数也要过校验：曾经 retries 在这里被静默接受并下放给
+        # 内部步骤，现在不再下放，就必须让残留的 retries 明确报错。
+        return [], "；".join(errors)
     definition = library.get(name)
     if definition is None:
         return [], f"复合动作不存在: {name}"
@@ -193,7 +255,6 @@ def _expand_action(
     if name in stack:
         return [], f"复合动作循环引用: {' -> '.join((*stack, name))}"
     merged = dict(variables)
-    outer_retries = action.parameters.get("retries")
     expanded: list[Action] = []
     for step in definition["steps"]:
         if not isinstance(step, dict):
@@ -203,10 +264,6 @@ def _expand_action(
             step_action = Action.from_dict(step_data)
         except ValueError as exc:
             return [], f"复合动作 {name} 步骤无效: {exc}"
-        if outer_retries is not None:
-            step_params = dict(step_action.parameters)
-            step_params.setdefault("retries", outer_retries)
-            step_action = replace(step_action, parameters=step_params)
         sub_actions, error = _expand_action(
             step_action, library, merged, (*stack, name)
         )

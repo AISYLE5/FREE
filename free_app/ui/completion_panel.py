@@ -107,7 +107,7 @@ class CompletionPanel(QWidget):
 
         # 说明文字单独成块：长句自动换行，不与按钮挤在同一行。
         execution_note = QLabel(
-            "若执行次数为 3，如果第一次失败后将会重试该任务，直到成功，"
+            "若执行次数为 3，第一次失败后将会重试该任务，直到成功，"
             "总尝试次数为 3。执行次数为 0 则不执行该任务。"
         )
         execution_note.setObjectName("settingsSectionNote")

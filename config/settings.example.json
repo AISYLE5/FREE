@@ -51,6 +51,5 @@
     "bilibili_share": 1
   },
   "ocr_download_source": "auto",
-  "log_foreground_package": false,
-  "respect_today_completion": true
+  "log_foreground_package": false
 }
