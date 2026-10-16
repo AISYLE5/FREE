@@ -173,13 +173,6 @@ class MainPage(QWidget):
     settings_requested = Signal()
     task_manager_requested = Signal()
 
-    _UI_TASK_NAMES = {
-        "bilibili_exp": "哔哩哔哩 · 经验",
-        "bilibili_pts": "哔哩哔哩 · 积分",
-        "bilibili_share": "哔哩哔哩 · 分享",
-        "xiaoheihe": "小黑盒",
-        "hanserclub": "毛怪俱乐部",
-    }
     _STATE_LABELS = {
         "pending": "待执行",
         "running": "运行中",
@@ -552,7 +545,7 @@ class MainPage(QWidget):
         return self.task_by_id.get(str(item.data(Qt.ItemDataRole.UserRole)))
 
     def display_task_name(self, task: TaskDefinition) -> str:
-        return self._UI_TASK_NAMES.get(task.id, task.name)
+        return task.name
 
     def update_task_item(self, task_id: str) -> None:
         for row in range(self.task_list.count()):
@@ -702,10 +695,7 @@ class MainPage(QWidget):
         self.refresh_button.setEnabled(enabled)
 
 
-UI_TASK_NAMES = MainPage._UI_TASK_NAMES
-
-
 def task_display_name(task: TaskDefinition) -> str:
     """任务显示名（不依赖页面实例，供窗口日志复用）。"""
 
-    return UI_TASK_NAMES.get(task.id, task.name)
+    return task.name

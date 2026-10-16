@@ -68,7 +68,6 @@ from free_app.ui.settings import SettingsPage, create_embedded_dialog
 from free_app.ui.task_manager import TaskManagerPage
 
 from .main_page import (
-    UI_TASK_NAMES,  # noqa: F401  再导出，保持对外导入路径
     MainPage,
     build_app_icon,
     task_display_name,
@@ -76,9 +75,6 @@ from .main_page import (
 from .run_log import RunLogWriter
 
 REFRESH_MIN_DISPLAY_SEC = 0.6
-
-
-# 任务显示名映射：窗口日志与页面共用同一份表。
 
 
 class MainWindow(QMainWindow):
