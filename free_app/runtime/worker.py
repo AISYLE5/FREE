@@ -7,7 +7,12 @@ from typing import Any
 
 from PySide6.QtCore import QObject, Signal, Slot
 
-from free_app.config import TaskFileError, resolve_path
+from free_app.config import (
+    DEFAULT_MAX_LOG_FILES,
+    DEFAULT_MAX_SCREENSHOT_FILES,
+    TaskFileError,
+    resolve_path,
+)
 from free_app.core.helpers import LogCallback, ProgressCallback
 from free_app.core.models import BatchRunResult, RunResult, RunStatus, TaskDefinition
 from free_app.device.adb import AdbClient
@@ -186,13 +191,13 @@ def _prune_outputs(
     mode = settings.get("cleanup_mode", "recycle")
     prune_files(
         resolve_path(settings.get("log_directory"), base_directory),
-        int(settings.get("max_log_files", -1)),
+        int(settings.get("max_log_files", DEFAULT_MAX_LOG_FILES)),
         mode,
         log_callback,
     )
     prune_files(
         resolve_path(settings.get("screenshot_directory"), base_directory),
-        int(settings.get("max_screenshot_files", -1)),
+        int(settings.get("max_screenshot_files", DEFAULT_MAX_SCREENSHOT_FILES)),
         mode,
         log_callback,
     )

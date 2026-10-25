@@ -6,6 +6,7 @@ import unittest
 from pathlib import Path
 
 from free_app.config import (
+    DEFAULT_MAX_SCREENSHOT_FILES,
     _sanitize_settings,
     ensure_settings_file,
     load_settings,
@@ -44,6 +45,7 @@ class SanitizeTests(unittest.TestCase):
         self.assertIs(sanitized["cleanup_after_task"], True)
         self.assertEqual(sanitized["cleanup_delay_seconds"], 5)
         self.assertEqual(sanitized["max_log_files"], -1)
+        self.assertEqual(sanitized["max_screenshot_files"], DEFAULT_MAX_SCREENSHOT_FILES)
         self.assertEqual(sanitized["task_execution_counts"], {})
 
     def test_unknown_keys_are_dropped(self) -> None:

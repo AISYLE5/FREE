@@ -29,7 +29,8 @@ DEFAULT_CLEANUP_MODE = "recycle"
 
 DEFAULT_MAX_LOG_FILES = -1
 
-DEFAULT_MAX_SCREENSHOT_FILES = -1
+# 截图保留上限：0 = 不保存，-1 = 不限制，正数 = 只留最新 N 个。
+DEFAULT_MAX_SCREENSHOT_FILES = 50
 
 NATIVE_SETTING_KEYS = {
     "adb_path",

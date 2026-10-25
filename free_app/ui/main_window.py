@@ -35,6 +35,7 @@ from PySide6.QtWidgets import (
 
 import free_app.ui.theme as _t
 from free_app.config import (
+    DEFAULT_MAX_SCREENSHOT_FILES,
     TaskFileError,
     ensure_settings_file,
     load_settings,
@@ -989,7 +990,9 @@ class MainWindow(QMainWindow):
 
         # 清洗层保证 int；max_screenshot_files=0 时完全不保存截图。
 
-        return self.settings.get("max_screenshot_files", -1) != 0
+        return self.settings.get(
+            "max_screenshot_files", DEFAULT_MAX_SCREENSHOT_FILES
+        ) != 0
 
     def _set_execution_controls(self, state: str) -> None:
 
