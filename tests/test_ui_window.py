@@ -8,13 +8,20 @@ from datetime import datetime
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
-from free_app.core.models import BatchRunResult, RunResult, RunStatus
+from free_app.core.models import (
+    Action,
+    BatchRunResult,
+    RunResult,
+    RunStatus,
+    TaskDefinition,
+)
 from free_app.services.task_completions import (
     load_completions,
     mark_completed,
     reset_completions,
 )
 from free_app.ui.main_window import MainWindow
+from free_app.ui.message_box import QMessageBox
 from free_app.ui.run_log import RunLogWriter
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QCloseEvent
@@ -185,6 +192,49 @@ class WindowStartupTests(MainWindowTestCase):
         self.assertEqual(window.task_states[first.id], "pending")
 
 
+class OcrModelGuardTests(MainWindowTestCase):
+    def _ocr_task(self) -> TaskDefinition:
+        return TaskDefinition(
+            id="ocr_task",
+            name="OCR 任务",
+            package="demo.package",
+            actions=(Action("click", {"locate": "ocr", "texts": ["领取"]}),),
+        )
+
+    def test_ocr_task_without_models_is_blocked_with_a_hint(self) -> None:
+        window = self.make_window()
+        with patch.object(QMessageBox, "exec", return_value=0) as execute:
+            ready = window._ocr_models_ready([self._ocr_task()])
+        self.assertFalse(ready)
+        self.assertEqual(execute.call_count, 1)
+
+    def test_tasks_without_ocr_are_not_blocked(self) -> None:
+        window = self.make_window()
+        task = TaskDefinition(
+            id="plain",
+            name="普通任务",
+            package="demo.package",
+            actions=(Action("click", {"locate": "ui", "target": "text", "texts": ["我的"]}),),
+        )
+        with patch.object(QMessageBox, "exec", return_value=0) as execute:
+            ready = window._ocr_models_ready([task])
+        self.assertTrue(ready)
+        self.assertEqual(execute.call_count, 0)
+
+    def test_downloaded_models_allow_the_run(self) -> None:
+        window = self.make_window()
+        models = self.base / "models"
+        for name in ("PP-OCRv6_small_det", "PP-OCRv6_small_rec"):
+            directory = models / name
+            directory.mkdir(parents=True)
+            (directory / "inference.onnx").write_bytes(b"")
+        (models / "PP-OCRv6_small_rec" / "dict.txt").write_text("", encoding="utf-8")
+        with patch.object(QMessageBox, "exec", return_value=0) as execute:
+            ready = window._ocr_models_ready([self._ocr_task()])
+        self.assertTrue(ready)
+        self.assertEqual(execute.call_count, 0)
+
+
 class WindowLogTests(MainWindowTestCase):
     def test_append_log_timestamps_plain_messages_and_keeps_worker_ones(self) -> None:
         window = self.make_window()
@@ -199,11 +249,15 @@ class WindowRunTests(MainWindowTestCase):
     def test_single_run_creates_a_worker_and_returns_to_idle(self) -> None:
         window = self.make_window()
         task = window.tasks[0]
+        # 该任务含 OCR 定位动作；这里测的是 worker 的编排，
+        # OCR 模型是否就绪由专门的守卫测试覆盖。
         with patch.object(window, "_make_adb", return_value=MagicMock()), patch.object(
             window.run_log, "open_file"
         ), patch("free_app.ui.main_window.TaskWorker") as worker_class, patch(
             "free_app.ui.main_window.QThread"
-        ) as thread_class:
+        ) as thread_class, patch(
+            "free_app.ui.main_window.ocr_models_ready", return_value=True
+        ):
             worker = worker_class.return_value
             self.assertTrue(window._prepare_run([task]))
             self.assertIs(window.worker, worker)

@@ -334,6 +334,19 @@ def specs_for(action_type: str, params: dict[str, Any]) -> tuple[ParamSpec, ...]
     return _TYPE_SPECS.get(action_type, ())
 
 
+def action_uses_ocr(action_type: str, params: dict[str, Any]) -> bool:
+    """该动作是否需要 OCR 识别才能定位目标。
+
+    只有 click / branch / swipe_until 会按 locate 决定用 UI 树还是 OCR：
+    locate=ocr 才需要 OCR 模型，locate=ui / coordinate 不需要。
+    """
+
+    if action_type not in _LOCATE_ACTION_SPECS:
+        return False
+    locate, _target = resolve_locate_target(action_type, params)
+    return locate == "ocr"
+
+
 def _allowed_parameter_keys(action_type: str, params: dict[str, Any]) -> set[str]:
     """该动作在当前参数组合下真正接受的键。
 

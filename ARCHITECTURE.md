@@ -158,6 +158,11 @@ flowchart TD
 （按设置）关闭 MuMu → 邮件通知 → 清理旧输出 → `finished(RunResult)`。UI 收到后更新任务状态、
 写「今日完成」、刷新状态栏，再由 `_thread_finished()` 收尾。
 
+**运行前的 OCR 前置检查**：`_prepare_run()` 在起 worker 前扫一遍待跑任务的
+动作，只要有一个是 `locate=ocr` 的 click / branch / swipe_until，就检查设置里选中的
+OCR 模型是否已下载；没下载就弹窗提示并拦下这次运行。引擎里 OCR 缺失是致命错误，
+提前拦下总比任务跑到一半才失败好。不用 OCR 的任务不受影响。
+
 **批量比单任务多一次设备体检**：每个任务开始前调 `ensure_device_ready()`，位置在 `task_started`
 之前。外部程序会让设备变 `offline`，没有这一步后续任务会全部卡在「准备连接设备」，
 且因命中设备级故障而放弃重试，整批剩余部分直接报废。

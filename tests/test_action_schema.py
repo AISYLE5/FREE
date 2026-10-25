@@ -5,11 +5,31 @@ import unittest
 from free_app.core.action_schema import (
     ATOMIC_TYPES,
     RETRYABLE_TYPES,
+    action_uses_ocr,
     describe_action,
     effective_parameters,
     specs_for,
     validate_action_params,
 )
+
+
+class ActionUsesOcrTests(unittest.TestCase):
+    def test_only_ocr_locate_needs_the_model(self) -> None:
+        self.assertTrue(action_uses_ocr("click", {"locate": "ocr"}))
+        self.assertFalse(action_uses_ocr("click", {"locate": "ui"}))
+        self.assertFalse(
+            action_uses_ocr("click", {"locate": "coordinate", "x": 1, "y": 2})
+        )
+
+    def test_default_locate_follows_the_action_type(self) -> None:
+        # click 默认走 UI 树，branch / swipe_until 默认走 OCR。
+        self.assertFalse(action_uses_ocr("click", {}))
+        self.assertTrue(action_uses_ocr("branch", {}))
+        self.assertTrue(action_uses_ocr("swipe_until", {}))
+
+    def test_actions_without_locate_never_need_ocr(self) -> None:
+        for action_type in ("launch", "stop", "wait", "back", "swipe", "capture_screenshot"):
+            self.assertFalse(action_uses_ocr(action_type, {}))
 
 
 class ValidateTests(unittest.TestCase):

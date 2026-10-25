@@ -44,6 +44,7 @@ from free_app.config import (
     resolve_path,
     update_settings,
 )
+from free_app.core.action_schema import action_uses_ocr
 from free_app.core.constants import SCREEN_DENSITY, SCREEN_HEIGHT, SCREEN_WIDTH
 from free_app.core.models import BatchRunResult, RunResult, RunStatus, TaskDefinition
 from free_app.device.adb import AdbClient
@@ -51,6 +52,7 @@ from free_app.device.mumu import (
     mumu_adb_address_from_settings,  # noqa: F401  再导出，供主页与测试使用
     resolve_adb_path,
 )
+from free_app.device.ocr.engine import ocr_models_ready
 from free_app.runtime.task_runner import batch_tasks_to_run, task_execution_count
 from free_app.runtime.worker import BatchTaskWorker, TaskWorker
 from free_app.services.task_completions import (
@@ -555,6 +557,9 @@ class MainWindow(QMainWindow):
         if self.worker_thread or not tasks:
             return False
 
+        if not self._ocr_models_ready(tasks):
+            return False
+
         try:
             adb = self._make_adb()
 
@@ -698,6 +703,34 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage("任务运行中")
 
         return True
+
+    def _ocr_models_ready(self, tasks: list[TaskDefinition]) -> bool:
+        """任务要用 OCR 而模型没下载时，先提示再拦下运行。
+
+        只有真正跑到的动作才会用到 OCR 模型；这里提前一步，
+        免得任务跑到一半才因模型缺失失败。
+        """
+
+        needs_ocr = any(
+            action_uses_ocr(action.type, action.parameters)
+            for task in tasks
+            for action in task.actions
+        )
+        if not needs_ocr:
+            return True
+
+        if ocr_models_ready(self.settings, self.base_directory):
+            return True
+
+        names = "、".join(self._display_task_name(task) for task in tasks)
+        QMessageBox.warning(
+            self,
+            "缺少 OCR 模型",
+            f"任务 {names} 需要 OCR 识别，但所选 OCR 模型尚未下载。"
+            "请先在「设置 → OCR 模型」中下载后再运行。",
+        )
+
+        return False
 
     @Slot()
     def _start_current_task(self) -> None:

@@ -186,3 +186,14 @@ def build_ocr_client(
             f"OCR 模型未就绪: {client.det_model} / {client.rec_model}，请在设置页下载"
         )
     return client
+
+
+def ocr_models_ready(settings: dict[str, Any], base_directory: Path) -> bool:
+    """当前设置选中的 OCR 模型是否已下载就绪。
+
+    供运行前的提示使用：任务用到 OCR 而模型没下载时，先告诉用户，
+    而不是让任务跑到那一步才失败。
+    """
+
+    client = build_ocr_client(settings, base_directory)
+    return client.models_ready()
