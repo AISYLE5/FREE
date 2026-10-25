@@ -313,7 +313,9 @@ class SettingsDialog(BackgroundTaskOwner, QDialog):
         raw_tasks, _config_errors = load_task_directory(tasks_directory)
         self.tasks = order_tasks(raw_tasks, self.settings.get("task_order"))
         self._model_root = model_root(self.settings, self.base_directory)
-        self.ocr_panel = OcrModelPanel(self.settings, self._model_root)
+        self.ocr_panel = OcrModelPanel(
+            self.settings, self._model_root, self.base_directory
+        )
         self.ocr_panel.log_message.connect(self.log_message.emit)
         self.ocr_panel.ocr_test_finished.connect(self.ocr_test_finished.emit)
         self.ocr_panel.bind(

@@ -10,6 +10,7 @@ from __future__ import annotations
 import threading
 import time
 from collections.abc import Callable
+from contextlib import suppress
 from pathlib import Path
 from typing import Any, cast
 
@@ -28,6 +29,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from free_app.config import resolve_path
 from free_app.device.mumu import adb_candidates, connect_to_mumu
 from free_app.device.ocr.engine import OnnxOcrClient
 from free_app.device.ocr.models import (
@@ -120,11 +122,14 @@ class OcrModelPanel(QWidget):
         self,
         settings: dict[str, Any],
         model_root: Path,
+        base_directory: Path | None = None,
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
         self._settings = settings
         self._model_root = model_root
+        # 截图目录是相对路径，要靠基准目录解析成实际位置。
+        self._base_directory = base_directory or model_root.parent
         self._mumu_directory: Callable[[], str] = lambda: ""
         self._cleanup_mode: Callable[[], str] = lambda: "recycle"
         self._spawn: Callable[
@@ -600,7 +605,7 @@ class OcrModelPanel(QWidget):
         path, _ = QFileDialog.getOpenFileName(
             self,
             "选择测试图片",
-            "",
+            str(self._screenshot_directory()),
             "图片 (*.png *.jpg *.jpeg *.bmp)",
         )
         if not path:
@@ -610,6 +615,18 @@ class OcrModelPanel(QWidget):
         except OSError as exc:
             QMessageBox.warning(self, "读取失败", str(exc))
             return None, ""
+
+    def _screenshot_directory(self) -> Path:
+        """截图目录：任务运行时的截图都落在这里。"""
+
+        directory = resolve_path(
+            self._settings.get("screenshot_directory"), self._base_directory
+        )
+        # 目录不存在时文件对话框会退回默认位置；先建出来才能稳定地
+        # 开在截图目录上。建不出来就由对话框自己退回默认位置。
+        with suppress(OSError):
+            directory.mkdir(parents=True, exist_ok=True)
+        return directory
 
     def _shutdown_downloads(self) -> None:
         for worker in self.download_workers.values():

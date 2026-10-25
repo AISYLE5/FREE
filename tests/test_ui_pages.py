@@ -398,7 +398,9 @@ class OcrPanelTests(PageTestCase):
         from free_app.ui.ocr_panel import OcrModelPanel
 
         settings = json.loads(self.settings_path.read_text(encoding="utf-8"))
-        panel = OcrModelPanel(settings, model_root(settings, self.base))
+        panel = OcrModelPanel(
+            settings, model_root(settings, self.base), self.base
+        )
         panel.bind(
             mumu_directory=lambda: "",
             cleanup_mode=lambda: "recycle",
@@ -408,6 +410,15 @@ class OcrPanelTests(PageTestCase):
         self.addCleanup(panel.shutdown_downloads)
         self.addCleanup(panel.deleteLater)
         return panel
+
+    def test_test_image_dialog_opens_in_the_screenshot_directory(self) -> None:
+        panel = self.make_panel()
+        with patch("free_app.ui.ocr_panel.QFileDialog.getOpenFileName") as dialog:
+            dialog.return_value = ("", "")
+            panel.capture_test_image()
+        directory = dialog.call_args.args[2]
+        self.assertEqual(Path(directory), self.base / "screenshots")
+        self.assertTrue((self.base / "screenshots").is_dir())
 
     def test_every_catalog_model_has_a_row(self) -> None:
         from free_app.device.ocr.models import PP_OCR_MODELS
