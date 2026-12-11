@@ -2,7 +2,7 @@
 
 通过 MuMu Player 12 的 ADB 控制已登录的 Android App，执行自定义的任务。
 
-可在「任务管理」中自定义任务流程。支持OCR 和 UI hierarchy 识别。
+可在「任务管理」中自定义任务流程。支持 OCR 和 UI hierarchy 识别。
 
 ## 使用前准备
 
@@ -54,5 +54,6 @@ FREE/
 ├─ main.py                          # 根目录启动入口
 ├─ pyproject.toml                   # 依赖、打包与 ruff/mypy/coverage 配置
 ├─ ARCHITECTURE.md                  # 架构与模块说明
+├─ LICENSE                          # MIT 许可证
 └─ README.md                        # 本说明
 ```
