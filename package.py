@@ -25,15 +25,80 @@ import fnmatch
 import shutil
 import subprocess
 import sys
+import tomllib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
+PROJECT = ROOT / "pyproject.toml"
 DIST = ROOT / "dist"
 WORK = ROOT / "cache" / "pyinstaller"
 # PyInstaller 的 --distpath：先打包到这里，再铺到 dist/ 根目录。
 STAGE = WORK / "stage"
 # 裁下来的文件放这里（移动，不删除）。
 EXCLUDED_DIR = Path(r"D:\DELETE\FREE-build-excluded")
+
+
+def _project_version() -> str:
+    """读取 pyproject.toml 的 version，作为版本号的唯一来源。"""
+
+    data = tomllib.loads(PROJECT.read_text(encoding="utf-8"))
+    return str(data["project"]["version"])
+
+
+def _version_tuple(version: str) -> tuple[int, int, int, int]:
+    """把 0.1.0 这样的版本号补成 VSVersionInfo 需要的四段元组。"""
+
+    parts: list[int] = []
+    for chunk in version.split(".")[:4]:
+        digits = "".join(char for char in chunk if char.isdigit())
+        parts.append(int(digits) if digits else 0)
+    while len(parts) < 4:
+        parts.append(0)
+    return tuple(parts[:4])  # type: ignore[return-value]
+
+
+def _write_version_file() -> Path:
+    """生成 PyInstaller 的 --version-file，让 exe 属性页带版本与产品名。"""
+
+    version = _project_version()
+    numbers = _version_tuple(version)
+    target = WORK / "version_info.txt"
+    target.write_text(
+        f"""VSVersionInfo(
+  ffi=FixedFileInfo(
+    filevers={numbers},
+    prodvers={numbers},
+    mask=0x3f,
+    flags=0x0,
+    OS=0x40004,
+    fileType=0x1,
+    subtype=0x0,
+    date=(0, 0),
+  ),
+  kids=[
+    StringFileInfo([
+      StringTable(
+        '080404b0',
+        [
+          StringStruct('CompanyName', 'AISYLE5'),
+          StringStruct('FileDescription', 'FREE - MuMu 自动化控制台'),
+          StringStruct('FileVersion', '{version}'),
+          StringStruct('InternalName', 'FREE'),
+          StringStruct('LegalCopyright', 'Copyright (c) 2026 AISYLE5 - MIT License'),
+          StringStruct('OriginalFilename', 'FREE.exe'),
+          StringStruct('ProductName', 'FREE'),
+          StringStruct('ProductVersion', '{version}'),
+        ],
+      )
+    ]),
+    VarFileInfo([VarStruct('Translation', [2052, 1200])]),
+  ],
+)
+""",
+        encoding="utf-8",
+    )
+    return target
+
 
 # 随应用分发、但用户可编辑的资源：config 模板与内置任务/动作库。
 # settings.json 与 task_completions.json 是运行时生成的用户数据，不打包。
@@ -218,9 +283,10 @@ def build(onefile: bool = False) -> int:
         command += ["--hidden-import", module]
     for module in MODULE_EXCLUDES:
         command += ["--exclude-module", module]
+    command += ["--version-file", str(_write_version_file())]
     command.append(str(ROOT / "main.py"))
 
-    print("开始打包...")
+    print(f"开始打包 FREE {_project_version()}...")
     result = subprocess.run(command, cwd=ROOT, check=False)
     if result.returncode != 0:
         print("打包失败")
