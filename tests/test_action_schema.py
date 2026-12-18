@@ -31,6 +31,14 @@ class ActionUsesOcrTests(unittest.TestCase):
         for action_type in ("launch", "stop", "wait", "back", "swipe", "capture_screenshot"):
             self.assertFalse(action_uses_ocr(action_type, {}))
 
+    def test_ui_branch_checks_nested_expanded_steps_for_ocr(self) -> None:
+        steps = [{"type": "click", "locate": "ui"}]
+        inner = {"type": "branch", "locate": "ui", "cases": [{"then": steps}]}
+        params = {"locate": "ui", "cases": [{"then": [inner]}]}
+        self.assertFalse(action_uses_ocr("branch", params))
+        steps.append({"type": "swipe_until"})
+        self.assertTrue(action_uses_ocr("branch", params))
+
 
 class ValidateTests(unittest.TestCase):
     def test_unknown_action_type_is_reported(self) -> None:

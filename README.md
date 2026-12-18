@@ -24,6 +24,19 @@ python -m pip install -e .
 python main.py
 ```
 
+已有环境升级时，请在项目根目录重新运行 `python -m pip install -e .`。
+OCR 使用 `onnxocr-ppocrv5>=0.0.25` 的会话接口，检测和识别模型只在内存中优化。
+
+## 打包
+
+在安装了 PyInstaller 的项目环境中运行 `python package.py` 生成 `dist/FREE.exe`。
+若要生成单文件版本，使用 `python package.py --onefile`。
+
+每次打包会独立归档上次的工作目录和本次裁剪出的文件。新产物通过检查后，脚本才会
+归档旧的 `dist/` 并发布新版本。旧版的配置、完成记录和模型随原目录保留，不会混入新发行包。
+默认归档位置为 `cache/build-archive/`。可在不纳入版本控制的 `config/build.local.toml`
+中设置 `archive_directory`，指定项目所在分区的其他目录。
+
 ## 项目结构
 
 ```text

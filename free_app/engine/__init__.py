@@ -13,6 +13,7 @@ from xml.etree.ElementTree import ParseError
 from free_app.core.action_schema import (
     ATOMIC_TYPE_SET,
     COMPOUND_TYPE,
+    RETRYABLE_TYPES,
     describe_action,
     effective_parameters,
 )
@@ -26,6 +27,7 @@ from free_app.core.helpers import (
 )
 from free_app.core.models import Action, RunResult, RunStatus, TaskDefinition
 from free_app.device.adb import AdbClient, AdbError
+from free_app.device.ocr.engine import OcrInitializationError
 from free_app.device.ui_tree import UiSnapshot, text_matches
 
 
@@ -51,7 +53,7 @@ class AutomationEngine:
         adb: AdbClient,
         screenshot_directory: Path,
         log_callback: LogCallback | None = None,
-        sleep_function: Callable[[float], None] = time.sleep,
+        sleep_function: Callable[[float], None] | None = None,
         ocr_client: OcrCallback | None = None,
         ocr_boxes_client: OcrBoxCallback | None = None,
         screenshots_enabled: bool = True,
@@ -92,6 +94,7 @@ class AutomationEngine:
             self._log_header(f"task={task.id}")
             self._check_stop()
             device = self.adb.select_device(self.adb.serial)
+            self._check_stop()
             self._log(f"已连接 MuMu: {device.serial}")
             self._log_screen_info()
             self._log(
@@ -122,6 +125,7 @@ class AutomationEngine:
                 )
                 if self.log_foreground_package:
                     self._log_current_package("动作完成前台")
+            self._check_stop()
             self._log(f"任务完成: {task.name}")
             total_elapsed = time.monotonic() - run_started
             self._log(
@@ -181,7 +185,10 @@ class AutomationEngine:
             self._current_task = None
 
     def _run_with_retries(self, action: Action) -> None:
-        retries = max(0, int(action.parameters.get("retries", 0)))
+        # 截图自行处理失败和重试，外层只分派一次。
+        retries = 0
+        if action.type in RETRYABLE_TYPES and action.type != "capture_screenshot":
+            retries = int(effective_parameters(action.type, action.parameters)["retries"])
         last_error: Exception | None = None
         total_attempts = retries + 1
         for attempt in range(total_attempts):
@@ -191,6 +198,7 @@ class AutomationEngine:
             self._log(f"动作尝试 {attempt_number}/{total_attempts}: {action.type}")
             try:
                 self._execute(action)
+                self._check_stop()
                 self._log(
                     f"动作尝试成功: attempt={attempt_number}/{total_attempts}, "
                     f"elapsed={time.monotonic() - started:.2f}s"
@@ -199,6 +207,7 @@ class AutomationEngine:
             except StopRequested:
                 raise
             except Exception as exc:
+                self._check_stop()
                 last_error = exc
                 elapsed = time.monotonic() - started
                 self._log(
@@ -228,6 +237,7 @@ class AutomationEngine:
     def _reconnect_adb(self) -> None:
         """重连 ADB 通道；不阻塞，供需要自行安排重试节奏的调用方使用。"""
 
+        self._check_stop()
         try:
             if self.adb.reconnect():
                 self._log("ADB 设备已重新连接")
@@ -460,29 +470,27 @@ class AutomationEngine:
             return
         self._log(f"branch 未命中任何分支: result={matched!r}")
 
-    def _tap(self, params: dict[str, Any]) -> None:
-        x = int(params["x"])
-        y = int(params["y"])
-        x, y = self._clamp(x, y)
-        self._log(f"ADB tap: ({x}, {y})")
-        self.adb.tap(x, y)
+    def _tap(self, label: str, point: tuple[int, int]) -> None:
+        # UI 抓取和 OCR 推理期间都可能收到停止请求。
+        self._check_stop()
+        self._log(f"{label} {point}")
+        self.adb.tap(*point)
 
     def _click(self, params: dict[str, Any]) -> None:
         locate = str(params["locate"])
         if locate == "coordinate":
             # coordinate 点击无轮询语义，规格里也不含 timeout/interval 参数。
-            self._tap(params)
+            self._tap("ADB tap:", self._clamp(int(params["x"]), int(params["y"])))
             return
         target = str(params.get("target", "text"))
         timeout = max(0.0, float(params["timeout_seconds"]))
         interval = max(0.1, float(params["interval_seconds"]))
         match_mode = str(params.get("match_mode", "exact"))
         skip_values: list[str] = list(params.get("skip_if_texts") or [])
-        values: list[str] = list(params.get("texts", []))
         if locate != "ocr" and target == "resource_id":
-            resource_id = self._required_string(params, "resource_id")
+            values = [self._required_string(params, "resource_id")]
         else:
-            resource_id = ""
+            values = list(params.get("texts", []))
 
         def probe() -> bool:
             if locate == "ocr":
@@ -493,33 +501,26 @@ class AutomationEngine:
                 for value in values:
                     point = self._ocr_box_center(boxes, value, match_mode)
                     if point is not None:
-                        x, y = point
-                        self._log(f"OCR 点击文本: {value} ({x}, {y})")
-                        self.adb.tap(x, y)
+                        self._tap(f"OCR 点击文本: {value}", point)
                         return True
                 return False
             snapshot = self._snapshot()
             if skip_values and snapshot.find_any(skip_values, match_mode=match_mode):
                 self._log(f"UI 点击前检测到跳过状态: {skip_values}")
                 return True
-            candidates: list[tuple[str, Any]] = []
-            if target == "resource_id":
-                candidates.append((resource_id, snapshot.find_resource_id(resource_id)))
-            else:
-                candidates.extend(
-                    (value, snapshot.find_text(value, match_mode=match_mode))
-                    for value in values
+            for label in values:
+                node = (
+                    snapshot.find_resource_id(label)
+                    if target == "resource_id"
+                    else snapshot.find_text(label, match_mode=match_mode)
                 )
-            for label, node in candidates:
                 if node is None:
                     continue
                 if not node.enabled:
                     raise ActionError(f"目标控件已禁用: {label}")
                 if not node.bounds:
                     raise ActionError(f"目标控件没有可点击区域: {label}")
-                x, y = node.bounds.center
-                self._log(f"UI 点击: {label} ({x}, {y})")
-                self.adb.tap(x, y)
+                self._tap(f"UI 点击: {label}", node.bounds.center)
                 return True
             return False
 
@@ -552,24 +553,29 @@ class AutomationEngine:
     ) -> bool:
         """按 ``interval`` 轮询 ``probe`` 直到命中或超时。
 
-        probe 抛出的异常按内容去重记录后继续重试；返回 False 表示超时。
+        即使超时设为 0 也立即检测一次。检测本身耗时计入预算，
+        达到截止时间后不再额外休眠或发起下一次检测。
         """
 
         deadline = time.monotonic() + max(0.0, timeout)
         last_error = ""
-        while time.monotonic() < deadline:
+        while True:
             self._check_stop()
             try:
                 if probe():
                     return True
-            except StopRequested:
+            except (StopRequested, OcrInitializationError):
                 raise
             except Exception as exc:
                 if str(exc) != last_error:
                     self._log(f"{label} 检测失败，继续重试: {exc}")
                     last_error = str(exc)
-            self._sleep(interval)
-        return False
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return False
+            self._sleep(min(interval, remaining))
+            if time.monotonic() >= deadline:
+                return False
 
     def _run_nested_steps(self, steps: Any, label: str) -> None:
         if not isinstance(steps, list):
@@ -654,11 +660,14 @@ class AutomationEngine:
         外部 OCR 库的输出不属于本项目校验范围，这里保留唯一的归一化边界。
         """
 
+        if self.ocr_boxes_client is None and self.ocr_client is None:
+            raise ActionError("未配置 OCR 客户端")
+        image = self.adb.screenshot()
+        self._check_stop()
         if self.ocr_boxes_client is None:
-            if self.ocr_client is None:
-                raise ActionError("未配置 OCR 客户端")
-            return [(text, []) for text in self.ocr_client(self.adb.screenshot())]
-        raw = self.ocr_boxes_client(self.adb.screenshot())
+            assert self.ocr_client is not None
+            return [(text, []) for text in self.ocr_client(image)]
+        raw = self.ocr_boxes_client(image)
         boxes: list[tuple[str, list[tuple[int, int]]]] = []
         for item in raw:
             if not isinstance(item, (list, tuple)) or len(item) != 2:
@@ -758,10 +767,14 @@ class AutomationEngine:
             raise StopRequested()
 
     def _sleep(self, seconds: float) -> None:
-        deadline = time.monotonic() + max(0, seconds)
-        while time.monotonic() < deadline:
-            self._check_stop()
-            self.sleep_function(min(0.2, max(0, deadline - time.monotonic())))
+        self._check_stop()
+        if seconds <= 0:
+            return
+        if self.sleep_function is None:
+            self._stop_event.wait(seconds)
+        else:
+            self.sleep_function(seconds)
+        self._check_stop()
 
     def _log_screen_info(self) -> None:
         info = self.adb.screen_info()

@@ -134,6 +134,7 @@ class MainWindow(QMainWindow):
         self._device_task: BackgroundTask | None = None
 
         self._device_finalize_refresh = False
+        self._device_recheck = False
 
         # 两个内嵌编辑器首次打开时才创建；类型由各自的 ui_* 页面模块负责。
 
@@ -370,6 +371,10 @@ class MainWindow(QMainWindow):
 
         return True
 
+    def _completed_today(self) -> set[str]:
+        records = load_completions(self.completions_path)
+        return set(completed_task_ids(records, self.task_by_id))
+
     def _apply_today_completion_states(self) -> None:
         """把「今日已完成」标记同步到任务列表。
 
@@ -380,26 +385,20 @@ class MainWindow(QMainWindow):
         只降级 ``completed_today`` 这一种状态，不碰真实运行结果
         （success / failed / stopped 等）。
 
-        选项关闭时今日完成与否不影响执行，列表保持中性的「待执行」，
-        避免用户误以为该任务不会运行。
-
         """
 
-        done_ids = completed_task_ids(
-            load_completions(self.completions_path),
-            [task.id for task in self.tasks],
-        )
-
-        for task_id in done_ids:
-            self.task_states[task_id] = "completed_today"
-
-            self._update_task_item(task_id)
-
-        for task_id, state in list(self.task_states.items()):
-            if state == "completed_today" and task_id not in done_ids:
+        done_ids = self._completed_today()
+        changed = False
+        for task_id, state in self.task_states.items():
+            if state == "pending" and task_id in done_ids:
+                self.task_states[task_id] = "completed_today"
+                changed = True
+            elif state == "completed_today" and task_id not in done_ids:
                 self.task_states[task_id] = "pending"
+                changed = True
 
-                self._update_task_item(task_id)
+        if changed:
+            self._update_all_task_items()
 
     @Slot()
     def _refresh_tasks(self) -> None:
@@ -452,7 +451,7 @@ class MainWindow(QMainWindow):
     @Slot()
     def _refresh_device(self) -> None:
 
-        if self._main_page.refresh_busy():
+        if self._closing or self.worker_thread or self._main_page.refresh_busy():
             return
 
         self._main_page.begin_refresh()
@@ -474,13 +473,20 @@ class MainWindow(QMainWindow):
     def _restore_refresh_button(self) -> None:
 
         self._main_page.restore_refresh_button()
+        if self.worker_thread or self._closing:
+            self._main_page.set_refresh_enabled(False)
 
     def _update_device_status(self, finalize_refresh: bool = False) -> None:
 
-        if self._device_task is not None and self._device_task.isRunning():
+        if self._closing or self.worker_thread:
             return
 
-        self._device_finalize_refresh = finalize_refresh
+        # 手动刷新复用在途探测。即使线程已退出，也要等 GUI 收到 finished
+        # 再启动新探测，否则旧回调会清掉新线程的引用。
+        if finalize_refresh:
+            self._device_finalize_refresh = True
+        if self._device_task is not None:
+            return
 
         self._main_page.mark_device_checking()
 
@@ -504,6 +510,20 @@ class MainWindow(QMainWindow):
     def _on_device_task_finished(self) -> None:
 
         self._device_task = None
+        if self._closing:
+            if self.worker_thread is None:
+                self.close()
+            return
+
+        if self._device_recheck:
+            self._device_recheck = False
+            if self.worker_thread is None:
+                self._update_device_status()
+                return
+
+        if self._device_finalize_refresh:
+            self._device_finalize_refresh = False
+            self._finalize_refresh_button()
 
     def _probe_device_status(self) -> tuple[str, str, str]:
         """在 GUI 线程之外执行：连接 MuMu 并探测设备状态。"""
@@ -526,15 +546,15 @@ class MainWindow(QMainWindow):
         self, state: str, text: str, message: str | None = None
     ) -> None:
 
+        if self._closing or self.worker_thread or self._device_recheck:
+            return
+
         self._main_page.set_device_status(state, text, refresh=False)
 
         if message:
             self.statusBar().showMessage(message)
 
         refresh_style(self.main_page.device_label)
-
-        if self._device_finalize_refresh:
-            self._finalize_refresh_button()
 
     # ------------------------------------------------------------------ 日志
 
@@ -554,7 +574,7 @@ class MainWindow(QMainWindow):
         finished_receiver: Callable[[RunResult], None] | None = None,
     ) -> bool:
 
-        if self.worker_thread or not tasks:
+        if self._closing or self.worker_thread or not tasks:
             return False
 
         if not self._ocr_models_ready(tasks):
@@ -770,10 +790,7 @@ class MainWindow(QMainWindow):
 
         # 「只执行今日未完成」固定生效：把当天已完成的任务排除在本次批量之外。
         # 单任务「执行」不做此过滤——那是用户显式的手动覆盖。
-        done_today_ids = completed_task_ids(
-            load_completions(self.completions_path),
-            [task.id for task in all_tasks],
-        )
+        done_today_ids = self._completed_today()
 
         tasks = batch_tasks_to_run(
             all_tasks, self.settings, exclude_task_ids=done_today_ids
@@ -815,13 +832,12 @@ class MainWindow(QMainWindow):
             for task in skipped_tasks:
                 self.task_states[task.id] = "skipped"
 
-                self._update_task_item(task.id)
-
             # 今日已完成的任务在列表上单独标记，让"没跑"看起来是有原因的。
             for task in done_today_tasks:
                 self.task_states[task.id] = "completed_today"
 
-                self._update_task_item(task.id)
+            if skipped_tasks or done_today_tasks:
+                self._update_all_task_items()
 
             if skipped_tasks:
                 self._append_log(
@@ -944,11 +960,14 @@ class MainWindow(QMainWindow):
 
         # 避免任务列表残留“待执行”。
 
-        for task in self.active_tasks:
-            if task.id not in self.task_results:
-                self.task_states[task.id] = "skipped"
-
-                self._update_task_item(task.id)
+        skipped = {
+            task.id: "skipped"
+            for task in self.active_tasks
+            if task.id not in self.task_results
+        }
+        if skipped:
+            self.task_states.update(skipped)
+            self._update_all_task_items()
 
         detail = (
             f"失败任务：{result.failed_task}" if result.failed_task else result.error
@@ -996,18 +1015,22 @@ class MainWindow(QMainWindow):
 
         self.run_mode = None
 
+        if self._closing:
+            if self._device_task is None:
+                self.close()
+            return
+
         self._main_page.set_task_enabled(True)
 
         self._set_execution_controls("idle")
 
-        self._main_page.set_refresh_enabled(True)
+        self._main_page.set_refresh_enabled(not self._main_page.refresh_busy())
 
-        self._update_device_status()
-
-        if self._closing:
-            # 窗口关闭等待任务停止时,由这里接力完成真正的退出流程。
-
-            self.close()
+        # 运行前发起的探测不能代表任务结束后的设备状态。
+        if self._device_task is not None:
+            self._device_recheck = True
+        else:
+            self._update_device_status()
 
     # ------------------------------------------------------- 页面间共享状态
 
@@ -1232,26 +1255,19 @@ class MainWindow(QMainWindow):
 
     def closeEvent(self, event: QCloseEvent) -> None:
 
-        if not self._confirm_exit_with_unsaved_settings_changes():
+        if not self._closing and not self._confirm_exit_with_unsaved_settings_changes():
             event.ignore()
 
             return
 
-        if self.worker_thread:
-            # 不再 while-wait 忙等(它不处理事件,statusBar 提示永远画不出来,
-
-            # 且 worker 卡在 10s 超时 ADB 命令时窗口白屏)。
-
-            # 改为:请求停止 → 忽略本次关闭事件 → _thread_finished 在工作线程
-
-            # 退出后调用 self.close() 走完整收尾。
-
-            self._stop_task()
-
-            self._closing = True
-
-            self.statusBar().showMessage("正在停止任务并关闭…")
-
+        if self.worker_thread is not None or self._device_task is not None:
+            # 保持事件循环运行，由最后结束的线程接力关闭窗口。
+            if not self._closing:
+                self._closing = True
+                self.pages.setEnabled(False)
+                if self.worker_thread is not None:
+                    self._stop_task()
+                self.statusBar().showMessage("正在等待后台任务结束并关闭…")
             event.ignore()
 
             return
@@ -1261,11 +1277,6 @@ class MainWindow(QMainWindow):
 
         if self._task_manager_widget is not None:
             self._task_manager_widget.shutdown()
-
-        if self._device_task is not None and self._device_task.isRunning():
-            # ADB 探测自带超时，这里给足余量避免销毁运行中的 QThread。
-
-            self._device_task.wait(30000)
 
         self.run_log.close_file()
 

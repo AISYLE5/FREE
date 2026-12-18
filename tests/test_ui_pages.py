@@ -11,6 +11,7 @@ from unittest.mock import MagicMock, patch
 from free_app.core.helpers import deep_copy
 from free_app.services.task_completions import load_completions, mark_completed
 from free_app.ui.completion_panel import CompletionPanel
+from free_app.ui.main_page import MainPage
 from free_app.ui.settings import SettingsDialog, create_embedded_dialog
 from free_app.ui.task_manager import TaskManagerPage
 from PySide6.QtCore import (
@@ -22,11 +23,34 @@ from PySide6.QtGui import QMouseEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QListWidget
 
-from tests.helpers import PROJECT_ROOT
+from tests.helpers import PROJECT_ROOT, make_task
 
 
 def qt_application() -> QApplication:
     return QApplication.instance() or QApplication([])
+
+
+class MainPageTests(unittest.TestCase):
+    def test_task_rows_follow_display_order_without_rescanning(self) -> None:
+        qt_application()
+        page = MainPage(make_adb=MagicMock())
+        self.addCleanup(page.deleteLater)
+        page.tasks = [make_task("a"), make_task("b"), make_task("c")]
+        page.task_by_id = {task.id: task for task in page.tasks}
+        items = page.task_list
+        with patch.object(items, "item", wraps=items.item) as read_row:
+            page.populate_tasks(select_first=True)
+            read_row.assert_not_called()
+            self.assertEqual(page.selected_task(), page.tasks[0])
+            items.insertItem(0, items.takeItem(2))
+            page.task_states["c"] = "running"
+            page.update_all_task_items()
+            self.assertEqual(read_row.call_count, len(page.tasks))
+        self.assertTrue(items.item(0).text().startswith("01  任务 c\n运行中"))
+        self.assertTrue(items.item(1).text().startswith("02  任务 a\n待执行"))
+        page.task_states["c"] = "success"
+        page.update_task_item("c")
+        self.assertTrue(items.item(0).text().startswith("01  任务 c\n已完成"))
 
 
 class PageTestCase(unittest.TestCase):

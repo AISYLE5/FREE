@@ -515,12 +515,12 @@ class MainPage(QWidget):
         try:
             self.task_list.clear()
             self.task_meta_label.setText(f"{len(self.tasks)} 个任务")
-            for task in self.tasks:
+            for row, task in enumerate(self.tasks):
                 item = QListWidgetItem()
                 item.setData(Qt.ItemDataRole.UserRole, task.id)
                 item.setSizeHint(QSize(0, 70))
+                self._render_task_item(item, row, task)
                 self.task_list.addItem(item)
-                self.update_task_item(task.id)
             if select_first and self.tasks:
                 self.task_list.setCurrentRow(0)
         finally:
@@ -547,22 +547,28 @@ class MainPage(QWidget):
     def display_task_name(self, task: TaskDefinition) -> str:
         return task.name
 
+    def _render_task_item(
+        self, item: QListWidgetItem, row: int, task: TaskDefinition
+    ) -> None:
+        state = self.task_states.get(task.id, "pending")
+        item.setText(
+            f"{row + 1:02d}  {self.display_task_name(task)}\n"
+            f"{self._STATE_LABELS.get(state, state)}  ·  {len(task.actions)} 个动作"
+        )
+
     def update_task_item(self, task_id: str) -> None:
         for row in range(self.task_list.count()):
             item = self.task_list.item(row)
-            if item.data(Qt.ItemDataRole.UserRole) != task_id:
-                continue
-            task = self.task_by_id[task_id]
-            state = self.task_states.get(task_id, "pending")
-            item.setText(
-                f"{row + 1:02d}  {self.display_task_name(task)}\n"
-                f"{self._STATE_LABELS.get(state, state)}  ·  {len(task.actions)} 个动作"
-            )
-            return
+            if item.data(Qt.ItemDataRole.UserRole) == task_id:
+                self._render_task_item(item, row, self.task_by_id[task_id])
+                return
 
     def update_all_task_items(self) -> None:
-        for task in self.tasks_in_list():
-            self.update_task_item(task.id)
+        for row in range(self.task_list.count()):
+            item = self.task_list.item(row)
+            task = self._task_from_item(item)
+            if task is not None:
+                self._render_task_item(item, row, task)
 
     def select_task_in_list(self, task_id: str) -> None:
         for row in range(self.task_list.count()):

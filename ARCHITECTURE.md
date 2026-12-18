@@ -135,8 +135,9 @@ flowchart TD
 **两级重试**：动作级（`retries`，界面标签为「失败后重试(次)」，默认 2 次；
 失败且还有次数时先 `adb reconnect()` 再等 1 秒）；
 任务级（批量模式按 `task_execution_counts`，成功即停，重试前做 App 清理与 ADB 重连）。
-动作级重试只挂在 `action_schema.RETRYABLE_TYPES`（`stop` / `back` / `swipe`）上——
-也就是「一次 ADB 调用」的动作：失败即设备或命令层面掉了，重连后再发一次是干净的。
+动作级重试只挂在 `action_schema.RETRYABLE_TYPES` 中的动作上。
+`launch`、`stop`、`back` 和 `swipe` 共用引擎重试逻辑，截图在处理器内重试。
+省略 `retries` 或显式写入 `null` 时使用默认的 2 次重试，设为 0 时只执行一次。
 自带等待或次数上限的动作一律不提供 `retries`，否则界面上的数字会和实际行为对不上：
 
 - `click` 失败是「超时内没找到目标」，重试等于把 `timeout_seconds` 乘 `retries + 1`；
@@ -149,8 +150,13 @@ flowchart TD
   「失败后重试(次)」，但它在处理器内部重试——截图吞掉失败、从不抛错，
   外层重试没有机会触发。耗尽后只记日志，不让截图问题拖垮整个任务。
 
-**停止语义**：`request_stop()` 置位 `threading.Event`；引擎在动作前后、轮询循环内、
-`_sleep()` 的 0.2 秒分片里检查，命中抛 `StopRequested`，由 `run()` 捕获并返回 `RunStatus.STOPPED`。
+**轮询与停止**　`click`、`branch` 和 `swipe_until` 每次定位至少检测一次。
+超时设为 0 时只检测一次。检测用时计入超时预算，下一次等待最多用掉剩余时间。
+已经开始的 ADB 命令或 OCR 推理仍需自行返回。
+
+`request_stop()` 置位 `threading.Event`，直接唤醒正在等待的引擎。
+引擎还在动作前后、轮询期间、发送点击和重连前检查停止状态。
+收到请求后，`run()` 捕获 `StopRequested` 并返回 `RunStatus.STOPPED`。
 
 ## 4. 运行时流程
 
@@ -158,10 +164,11 @@ flowchart TD
 （按设置）关闭 MuMu → 邮件通知 → 清理旧输出 → `finished(RunResult)`。UI 收到后更新任务状态、
 写「今日完成」、刷新状态栏，再由 `_thread_finished()` 收尾。
 
-**运行前的 OCR 前置检查**：`_prepare_run()` 在起 worker 前扫一遍待跑任务的
-动作，只要有一个是 `locate=ocr` 的 click / branch / swipe_until，就检查设置里选中的
-OCR 模型是否已下载；没下载就弹窗提示并拦下这次运行。引擎里 OCR 缺失是致命错误，
-提前拦下总比任务跑到一半才失败好。不用 OCR 的任务不受影响。
+**OCR 检查与初始化**　`_prepare_run()` 启动 worker 前会检查任务及已展开的嵌套分支。
+若其中有动作需要 OCR，但选中的模型尚未下载，界面会提示并拦下运行。
+首次识别时，`OnnxOcrClient` 通过 `onnx_session_factory` 创建 CPU 推理会话，
+仅在内存中优化模型。同一批任务复用会话。初始化失败会终止本次任务尝试并保留原因，
+避免每次轮询都重新加载模型。临时的截屏或识别失败仍按超时设置重试。
 
 **批量比单任务多一次设备体检**：每个任务开始前调 `ensure_device_ready()`，位置在 `task_started`
 之前。外部程序会让设备变 `offline`，没有这一步后续任务会全部卡在「准备连接设备」，
@@ -182,6 +189,10 @@ worker 保持「只执行、不写状态文件」。读取点两个，都只看�
 **线程模型**：任务执行走 `QThread` + worker；设备探测走 `BackgroundTask`；
 OCR 模型下载与 UI 树抓取各有专用 worker；设置页的一次性动作走 `BackgroundTaskOwner`。
 主线程只做 UI 刷新。
+
+手动刷新会复用正在进行的设备探测。任务执行期间忽略过期的探测结果，
+运行结束后重新检查设备。关闭窗口时等待任务线程和设备探测发出结束信号，
+期间保持 Qt 事件循环运行。运行日志每批只追加一次文本，缓冲区空闲时定时器停止。
 
 ## 5. 配置
 
@@ -208,6 +219,8 @@ OCR 模型下载与 UI 树抓取各有专用 worker；设置页的一次性动�
 | `test_mumu.py` | CLI 封装、路径推导、实例准备与关闭 |
 | `test_engine.py` | 动作分派、轮询、重试、分支、截图 |
 | `test_runtime.py` | 任务重试循环、App 清理、实例锁 |
+| `test_package.py` | 发布归档、产物校验与失败回滚 |
+| `test_run_log.py` | 日志合并刷新、定时器与文件切换 |
 | `test_worker.py` | 单任务/批量 worker 的收尾与设备恢复 |
 | `test_services.py` / `test_ocr.py` | 邮件、完成记录、回收站、OCR 下载与识别 |
 | `test_ui_*.py` | 窗口编排、页面、编辑器、查看器、共享控件 |

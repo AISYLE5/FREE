@@ -388,3 +388,18 @@ class BatchWorkerTests(WorkerTestCase):
         worker._current_engine = engine
         worker.stop()
         engine.request_stop.assert_called_once()
+
+    def test_stop_during_engine_creation_prevents_running_the_task(self) -> None:
+        task = make_task()
+        worker = self.make_batch([task])
+        engine = MagicMock()
+
+        def create_engine(_task_id: str):
+            worker.stop()
+            return engine
+
+        with patch.object(worker, "_make_engine", side_effect=create_engine):
+            result = worker._run_attempt(task)
+        self.assertEqual(result.status, RunStatus.STOPPED)
+        engine.run.assert_not_called()
+        self.assertIsNone(worker._current_engine)

@@ -20,6 +20,7 @@ from free_app.services.task_completions import (
     mark_completed,
     reset_completions,
 )
+from free_app.ui.background_task import BackgroundTask
 from free_app.ui.main_window import MainWindow
 from free_app.ui.message_box import QMessageBox
 from free_app.ui.run_log import RunLogWriter
@@ -55,7 +56,7 @@ class FakeLogView:
         self.scroll_bar = FakeScrollBar()
 
     def appendPlainText(self, line: str) -> None:
-        self.lines.append(line)
+        self.lines.extend(line.split("\n"))
 
     def verticalScrollBar(self) -> FakeScrollBar:
         return self.scroll_bar
@@ -133,10 +134,8 @@ class MainWindowTestCase(unittest.TestCase):
     def make_window(self) -> MainWindow:
         # 构造窗口会真的去探测设备；测试里把这次后台探测关掉，
         # 既不用等待超时，也不会留下还在运行的线程。
-        patcher = patch.object(MainWindow, "_update_device_status")
-        patcher.start()
-        self.addCleanup(patcher.stop)
-        window = MainWindow(self.base)
+        with patch.object(MainWindow, "_update_device_status"):
+            window = MainWindow(self.base)
 
         def cleanup() -> None:
             task = window._device_task
@@ -302,6 +301,7 @@ class WindowRunTests(MainWindowTestCase):
         window._single_finished(RunResult(task.id, RunStatus.SUCCESS, 1, 1))
         completions = load_completions(window.completions_path)
         self.assertIn(task.id, completions)
+        window._apply_today_completion_states()
         self.assertEqual(window.task_states[task.id], "success")
 
     def test_failures_and_internal_tasks_are_not_recorded(self) -> None:
@@ -402,6 +402,94 @@ class WindowPageTests(MainWindowTestCase):
 
 
 class DeviceStatusTests(MainWindowTestCase):
+    def test_refresh_joins_pending_probe_and_recovers_on_failure(self) -> None:
+        window = self.make_window()
+        page = window.main_page
+        with patch.object(BackgroundTask, "start") as start, patch(
+            "free_app.ui.main_window.QTimer"
+        ) as timer:
+            window._update_device_status()
+            probe = window._device_task
+            assert probe is not None
+            # 即使线程已退出，在 finished 到达前也应复用这次探测。
+            window._refresh_device()
+            start.assert_called_once()
+            self.assertTrue(page.refresh_busy())
+            self.assertFalse(page.refresh_button.isEnabled())
+            probe.failed.emit("设备离线")
+            probe.finished.emit()
+            self.assertIsNone(window._device_task)
+            self.assertEqual(window.statusBar().currentMessage(), "设备离线")
+            timer.singleShot.assert_called_once()
+            timer.singleShot.call_args.args[-1]()
+            self.assertFalse(page.refresh_busy())
+            self.assertTrue(page.refresh_button.isEnabled())
+
+    def test_refresh_finishing_during_run_keeps_running_state(self) -> None:
+        window = self.make_window()
+        page = window.main_page
+        with patch.object(BackgroundTask, "start"), patch(
+            "free_app.ui.main_window.QTimer"
+        ) as timer:
+            window._refresh_device()
+            probe = window._device_task
+            assert probe is not None
+            window.worker_thread = MagicMock()
+            window.statusBar().showMessage("任务运行中")
+            probe.succeeded.emit(("ready", "可用", "旧结果"))
+            probe.finished.emit()
+            timer.singleShot.call_args.args[-1]()
+            self.assertEqual(window.statusBar().currentMessage(), "任务运行中")
+            self.assertFalse(page.refresh_button.isEnabled())
+            self.assertFalse(page.refresh_busy())
+
+    def test_run_finishing_before_probe_requests_fresh_status(self) -> None:
+        window = self.make_window()
+        with patch.object(BackgroundTask, "start") as start:
+            window._update_device_status()
+            probe = window._device_task
+            assert probe is not None
+            window.worker_thread = MagicMock()
+            window._thread_finished()
+            start.assert_called_once()
+            probe.failed.emit("过期状态")
+            self.assertNotEqual(window.statusBar().currentMessage(), "过期状态")
+            probe.finished.emit()
+            self.assertEqual(start.call_count, 2)
+            latest = window._device_task
+            assert latest is not None
+            latest.succeeded.emit(("ready", "可用", "新状态"))
+            latest.finished.emit()
+            self.assertEqual(window.statusBar().currentMessage(), "新状态")
+
+    def test_close_waits_for_probe_and_worker_without_blocking_or_reprompting(self) -> None:
+        window = self.make_window()
+        probe = MagicMock()
+        worker = MagicMock()
+        window._device_task = probe
+        window.worker_thread = MagicMock()
+        window.worker = worker
+        with patch.object(
+            window, "_confirm_exit_with_unsaved_settings_changes", return_value=True
+        ) as confirm, patch.object(window, "_update_device_status") as update, patch.object(
+            window, "close"
+        ) as close:
+            event = QCloseEvent()
+            window.closeEvent(event)
+            self.assertFalse(event.isAccepted())
+            worker.stop.assert_called_once()
+            window._thread_finished()
+            close.assert_not_called()
+            update.assert_not_called()
+            window.closeEvent(event)
+            self.assertFalse(event.isAccepted())
+            probe.wait.assert_not_called()
+            window._on_device_task_finished()
+            close.assert_called_once()
+            window.closeEvent(event)
+            self.assertTrue(event.isAccepted())
+            confirm.assert_called_once()
+
     def test_probe_reports_ready_offline_and_missing_devices(self) -> None:
         window = self.make_window()
         adb = MagicMock()

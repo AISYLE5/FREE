@@ -3,12 +3,12 @@ from __future__ import annotations
 import tarfile
 import tempfile
 import unittest
+from contextlib import chdir
 from pathlib import Path
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 
-from free_app.device.ocr import engine as ocr_engine
 from free_app.device.ocr import models as ocr_models
-from free_app.device.ocr.engine import OnnxOcrClient, build_ocr_client
+from free_app.device.ocr.engine import OcrInitializationError, OnnxOcrClient, build_ocr_client
 from free_app.device.ocr.models import (
     DET_MODELS,
     PP_OCR_MODELS,
@@ -260,13 +260,17 @@ class OcrClientTests(unittest.TestCase):
     def test_engine_is_created_once(self) -> None:
         client = self.make_client()
         fake_engine = type("Engine", (), {"ocr": lambda _self, _array: []})()
-        with patch("onnxocr.onnx_paddleocr.ONNXPaddleOcr", return_value=fake_engine) as factory, patch.object(
-            ocr_engine, "_disable_onnxruntime_cache"
-        ):
+        with patch("onnxocr.onnx_paddleocr.ONNXPaddleOcr", return_value=fake_engine) as factory:
             with patch("cv2.imdecode", return_value="array"):
                 client.recognize(b"one")
                 client.recognize(b"two")
         factory.assert_called_once()
+
+    def test_initialization_failure_preserves_the_model_error(self) -> None:
+        client = self.make_client()
+        with patch("onnxocr.onnx_paddleocr.ONNXPaddleOcr", side_effect=RuntimeError("bad model")):
+            with self.assertRaisesRegex(OcrInitializationError, "det / rec: bad model"):
+                client._ensure_engine()
 
     def test_boxes_are_normalized_from_the_engine_output(self) -> None:
         client = self.make_client()
@@ -278,9 +282,9 @@ class OcrClientTests(unittest.TestCase):
             ]
         ]
         fake_engine = type("Engine", (), {"ocr": lambda _self, _array: engine_result})()
-        with patch("onnxocr.onnx_paddleocr.ONNXPaddleOcr", return_value=fake_engine), patch.object(
-            ocr_engine, "_disable_onnxruntime_cache"
-        ), patch("cv2.imdecode", return_value="array"):
+        with patch("onnxocr.onnx_paddleocr.ONNXPaddleOcr", return_value=fake_engine), patch(
+            "cv2.imdecode", return_value="array"
+        ):
             boxes = client.recognize_with_boxes(b"image")
         self.assertEqual(boxes, [("文本", [(1, 3), (3, 4), (5, 6)])])
 
@@ -304,9 +308,18 @@ class OcrClientTests(unittest.TestCase):
         build_ocr_client(settings, self.root, logs.append)
         self.assertTrue(any("OCR 模型未就绪" in line for line in logs))
 
-    def test_onnxruntime_cache_patch_is_idempotent(self) -> None:
-        with patch.dict("sys.modules", {"onnxocr": MagicMock(), "onnxocr.predict_base": MagicMock()}):
-            ocr_engine._disable_onnxruntime_cache()
-            ocr_engine._disable_onnxruntime_cache()
-        cache_path = ocr_engine._cache_path_without_creation("dir", "backend", ".onnx")
-        self.assertFalse(cache_path.exists())
+    def test_onnxocr_creates_both_sessions_without_disk_cache(self) -> None:
+        # 让实际安装的 onnxocr 创建检测器和识别器，仅替换底层推理会话。
+        client = self.make_client()
+        with chdir(self.root), patch("onnxruntime.InferenceSession") as session:
+            client._ensure_engine()
+
+        self.assertEqual(session.call_count, 2)
+        self.assertCountEqual(
+            [Path(call.args[0]) for call in session.call_args_list],
+            [self.root / name / "inference.onnx" for name in ("det", "rec")],
+        )
+        for call in session.call_args_list:
+            self.assertEqual(call.kwargs["providers"], ["CPUExecutionProvider"])
+            self.assertFalse(call.kwargs["sess_options"].optimized_model_filepath)
+        self.assertFalse((self.root / "cache").exists())

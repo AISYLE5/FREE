@@ -12,7 +12,7 @@ license-files = ["LICENSE"]
 requires-python = ">=3.11"
 dependencies = [
     "PySide6-Essentials>=6.8",
-    "onnxocr-ppocrv5>=0.0.18",
+    "onnxocr-ppocrv5>=0.0.25",
     "onnxruntime>=1.20",
     "opencv-python-headless>=4.10",
     "numpy>=1.26",

@@ -27,6 +27,7 @@ class RunLogWriter(QObject):
         self._pending: list[str] = []
         self._file: TextIO | None = None
         self._timer = QTimer(self)
+        self._timer.setSingleShot(True)
         self._timer.setInterval(FLUSH_INTERVAL_MS)
         self._timer.timeout.connect(self.flush)
 
@@ -38,13 +39,12 @@ class RunLogWriter(QObject):
         self._file = path.open("w", encoding="utf-8")
 
     def close_file(self) -> None:
-        """关闭当前日志文件；缓冲中的内容先落盘。"""
+        """先刷新当前批次，避免仅供界面显示的日志混入下一个文件。"""
 
-        if self._file is None:
-            return
         self.flush()
-        self._file.close()
-        self._file = None
+        if self._file is not None:
+            self._file.close()
+            self._file = None
 
     @property
     def file_path(self) -> Path | None:
@@ -64,18 +64,18 @@ class RunLogWriter(QObject):
     def flush(self) -> None:
         """把缓冲内容一次性写进视图与文件。"""
 
-        pending = self._pending
-        if not pending:
+        self._timer.stop()
+        if not self._pending:
             return
-        self._pending = []
+        text = "\n".join(self._pending)
+        self._pending.clear()
         scroll_bar = self._view.verticalScrollBar()
         follow_bottom = (
             scroll_bar.value() >= scroll_bar.maximum() - FOLLOW_BOTTOM_THRESHOLD
         )
-        for line in pending:
-            self._view.appendPlainText(line)
+        self._view.appendPlainText(text)
         if self._file is not None:
-            self._file.write("\n".join(pending) + "\n")
+            self._file.write(text + "\n")
             self._file.flush()
         if follow_bottom:
             scroll_bar.setValue(scroll_bar.maximum())

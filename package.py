@@ -9,23 +9,22 @@ r"""打包 FREE 为 Windows 单目录应用。
     python package.py            # 单目录（推荐，启动快）
     python package.py --onefile  # 单文件 exe（启动稍慢）
 
-dist/ 是纯构建产物目录：每次打包都会先整个删除再写入，不留旧产物。
+发布前校验新产物，并将旧 dist/ 连同其中的用户数据一起归档。
 
 体积裁剪分两层：
     1. MODULE_EXCLUDES —— 整模块不要（如 openvino 只在用不到的分支里导入）。
     2. EXCLUDED_PATTERNS —— 运行时不依赖、但会被依赖包或 PyInstaller 钩子
        顺带收进产物的文件（如 OpenCV 的视频解码后端、Qt 的多余插件）。
-命中第 2 层的文件在发布前从暂存目录移出，放到 D:\DELETE\FREE-build-excluded\
-下（移动而非删除），产物里就不再有它们。
+每次打包使用独立的归档目录，保留旧产物和裁剪出的文件。
 """
 
 from __future__ import annotations
 
 import fnmatch
-import shutil
 import subprocess
 import sys
 import tomllib
+from datetime import datetime
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
@@ -34,8 +33,24 @@ DIST = ROOT / "dist"
 WORK = ROOT / "cache" / "pyinstaller"
 # PyInstaller 的 --distpath：先打包到这里，再铺到 dist/ 根目录。
 STAGE = WORK / "stage"
-# 裁下来的文件放这里（移动，不删除）。
-EXCLUDED_DIR = Path(r"D:\DELETE\FREE-build-excluded")
+
+
+def _new_archive() -> Path:
+    """本机可通过 config/build.local.toml 指定归档根目录。"""
+
+    config = ROOT / "config" / "build.local.toml"
+    base = ROOT / "cache" / "build-archive"
+    if config.is_file():
+        settings = tomllib.loads(config.read_text(encoding="utf-8"))
+        base = ROOT / settings["archive_directory"]
+    base = base.resolve()
+    if base.drive.casefold() != ROOT.drive.casefold():
+        raise ValueError("归档目录和项目需要位于同一磁盘分区")
+    if any(base.is_relative_to(path.resolve()) for path in (DIST, WORK)):
+        raise ValueError("归档目录不能位于发布目录或打包工作目录内")
+    archive = base / f"FREE-build-{datetime.now():%Y%m%d_%H%M%S_%f}"
+    archive.mkdir(parents=True)
+    return archive
 
 
 def _project_version() -> str:
@@ -193,41 +208,31 @@ def _excluded(relative: str) -> bool:
     return any(fnmatch.fnmatch(relative, pattern) for pattern in EXCLUDED_PATTERNS)
 
 
-def _prune(internal: Path) -> tuple[int, int]:
-    r"""把产物里用不到的文件移出暂存目录。
-
-    移到 D:\DELETE\FREE-build-excluded\ 下保留（不删除），返回
-    ``(文件数, 字节数)``。
-    """
+def _prune(internal: Path, excluded: Path) -> tuple[int, int]:
+    """将裁剪出的文件移至本次归档，返回文件数和字节数。"""
 
     if not internal.is_dir():
         return 0, 0
 
     moved = 0
     total = 0
-    files = sorted(internal.rglob("*"), key=lambda item: len(item.parts), reverse=True)
-    for path in files:
+    for path in internal.rglob("*"):
         if path.is_dir():
             continue
         relative = path.relative_to(internal).as_posix()
         if not _excluded(relative):
             continue
-        destination = EXCLUDED_DIR / relative
+        destination = excluded / relative
         destination.parent.mkdir(parents=True, exist_ok=True)
         size = path.stat().st_size
-        shutil.move(str(path), str(destination))
+        path.rename(destination)
         moved += 1
         total += size
-
-    # 清掉因此变空的目录，产物结构保持干净。
-    for path in sorted(internal.rglob("*"), key=lambda item: len(item.parts), reverse=True):
-        if path.is_dir() and not any(path.iterdir()):
-            path.rmdir()
 
     return moved, total
 
 
-def _publish() -> Path:
+def _publish(archive: Path) -> Path:
     """把暂存目录里的产物铺到 dist/ 根目录，返回主产物路径。
 
     单目录模式暂存的是 ``stage/FREE/``，其内容（``FREE.exe`` 与
@@ -241,30 +246,37 @@ def _publish() -> Path:
     if len(entries) != 1:
         raise RuntimeError(f"暂存目录内容异常: {[path.name for path in entries]}")
     payload = entries[0]
+    release = payload if payload.is_dir() else STAGE
+    if not (release / "FREE.exe").is_file():
+        raise FileNotFoundError(f"暂存目录缺少 FREE.exe: {release}")
+    if payload.is_dir() and not (release / "_internal").is_dir():
+        raise FileNotFoundError(f"暂存目录缺少 _internal: {release}")
 
+    previous = archive / "dist"
     if DIST.exists():
-        shutil.rmtree(DIST)
-    DIST.mkdir(parents=True, exist_ok=True)
-
-    if payload.is_dir():
-        for item in payload.iterdir():
-            shutil.move(str(item), str(DIST / item.name))
-        return DIST / "FREE.exe"
-    shutil.move(str(payload), str(DIST / payload.name))
-    return DIST / payload.name
+        DIST.rename(previous)
+    try:
+        release.rename(DIST)
+    except OSError:
+        if previous.exists() and not DIST.exists():
+            previous.rename(DIST)
+        raise
+    return DIST / "FREE.exe"
 
 
 def build(onefile: bool = False) -> int:
     """调用 PyInstaller 生成 dist/FREE.exe（单目录时另有 dist/_internal/）。"""
 
-    WORK.mkdir(parents=True, exist_ok=True)
+    archive = _new_archive()
+    print(f"本次打包归档目录: {archive}")
+    if WORK.exists():
+        WORK.rename(archive / "work")
+    WORK.mkdir(parents=True)
 
     command = [
         sys.executable,
         "-m",
         "PyInstaller",
-        "--noconfirm",
-        "--clean",
         "--windowed",
         "--name",
         "FREE",
@@ -293,13 +305,12 @@ def build(onefile: bool = False) -> int:
         return result.returncode
 
     if not onefile:
-        moved, total = _prune(STAGE / "FREE" / "_internal")
+        moved, total = _prune(STAGE / "FREE" / "_internal", archive / "excluded")
         print(f"已裁掉 {moved} 个无用文件，共 {total / 1048576:.1f} MB")
     else:
         print("单文件模式：文件级裁剪不适用（全部内容已压进 exe）")
 
-    executable = _publish()
-    shutil.rmtree(STAGE, ignore_errors=True)
+    executable = _publish(archive)
     print("打包完成:", executable)
     return 0
 

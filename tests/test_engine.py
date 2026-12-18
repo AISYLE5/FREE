@@ -10,6 +10,7 @@ from free_app.core.action_schema import effective_parameters
 from free_app.core.constants import SCREEN_DENSITY, SCREEN_HEIGHT, SCREEN_WIDTH
 from free_app.core.models import Action, RunStatus
 from free_app.device.adb import AdbError, ScreenInfo
+from free_app.device.ocr.engine import OcrInitializationError
 from free_app.engine import ActionError, AutomationEngine, StopRequested
 
 from tests.helpers import FakeAdb, make_task
@@ -109,6 +110,51 @@ class RunTests(EngineTestCase):
         self.assertEqual(
             (SCREEN_WIDTH, SCREEN_HEIGHT, SCREEN_DENSITY), (1080, 1920, 480)
         )
+
+    def test_stop_during_recognition_prevents_a_pending_tap(self) -> None:
+        for locate in ("ui", "ocr"):
+            with self.subTest(locate=locate):
+                adb = FakeAdb()
+                engine = self.make_engine(adb)
+
+                def recognize(image: bytes):
+                    engine.request_stop()
+                    return ocr_boxes("领取")(image)
+
+                def dump() -> str:
+                    engine.request_stop()
+                    return adb.ui_xml
+
+                engine.ocr_boxes_client = recognize
+                action = Action("click", {"locate": locate, "texts": ["领取"]})
+                with patch.object(adb, "dump_ui", side_effect=dump):
+                    result = engine.run(make_task(actions=[action]))
+                self.assertEqual(adb.taps, [])
+                self.assertEqual(result.status, RunStatus.STOPPED)
+                self.assertIsNone(result.screenshot)
+
+    def test_stop_during_final_adb_command_never_reports_success(self) -> None:
+        adb = FakeAdb()
+        engine = self.make_engine(adb)
+        with patch.object(adb, "press_back", side_effect=engine.request_stop):
+            result = engine.run(make_task())
+        self.assertEqual(result.status, RunStatus.STOPPED)
+        self.assertEqual(result.completed_steps, 0)
+
+    def test_stop_during_failed_command_prevents_reconnection(self) -> None:
+        adb = FakeAdb()
+        engine = self.make_engine(adb)
+
+        def fail_after_stop() -> None:
+            engine.request_stop()
+            raise AdbError("offline")
+
+        with patch.object(adb, "press_back", side_effect=fail_after_stop), patch.object(
+            adb, "reconnect"
+        ) as reconnect:
+            result = engine.run(make_task(actions=[Action("back", {"retries": 1})]))
+        self.assertEqual(result.status, RunStatus.STOPPED)
+        reconnect.assert_not_called()
 
 
 class DispatchTests(EngineTestCase):
@@ -220,6 +266,19 @@ class DispatchTests(EngineTestCase):
 
 
 class RetryTests(EngineTestCase):
+    def test_omitted_and_null_retries_follow_the_schema_but_zero_disables_them(self) -> None:
+        for params, attempts in (({}, 3), ({"retries": None}, 3), ({"retries": 0}, 1)):
+            with self.subTest(params=params):
+                adb = FakeAdb()
+                engine = self.make_engine(adb)
+                with patch.object(
+                    adb, "press_back", side_effect=[AdbError("down"), AdbError("down"), None]
+                ) as back:
+                    result = engine.run(make_task(actions=[Action("back", params)]))
+                self.assertEqual(back.call_count, attempts)
+                expected = RunStatus.SUCCESS if attempts == 3 else RunStatus.FAILED
+                self.assertEqual(result.status, expected)
+
     def test_retries_stop_after_the_first_success(self) -> None:
         engine = self.make_engine()
         with patch.object(engine, "_execute") as execute:
@@ -247,6 +306,80 @@ class RetryTests(EngineTestCase):
         with patch.object(engine, "_execute", side_effect=StopRequested()):
             with self.assertRaises(StopRequested):
                 engine._run_with_retries(Action("back", {"retries": 3}))
+
+
+class PollingTests(EngineTestCase):
+    def test_ocr_initialization_failure_does_not_skip_a_branch_or_keep_polling(self) -> None:
+        adb = FakeAdb()
+        engine = self.make_engine(adb, screenshots_enabled=False)
+        branch = Action(
+            "branch",
+            {
+                "texts": ["领取"],
+                "cases": [{"equals": "领取", "then": [{"type": "back"}]}],
+            },
+        )
+        with patch.object(
+            engine, "ocr_boxes_client", side_effect=OcrInitializationError("模型损坏")
+        ) as recognize:
+            result = engine.run(make_task(actions=[branch, Action("back")]))
+        recognize.assert_called_once()
+        self.assertEqual(result.status, RunStatus.FAILED)
+        self.assertEqual(result.error, "模型损坏")
+        self.assertEqual(adb.backs, 0)
+        self.assertEqual(self.clock[0], 0)
+
+    def test_zero_timeout_checks_once_without_waiting(self) -> None:
+        adb = FakeAdb()
+        engine = self.make_engine(adb)
+        self.run_action(engine, Action("click", {"texts": ["领取"], "timeout_seconds": 0}))
+        self.assertEqual(adb.taps, [(60, 50)])
+        self.assertEqual(adb.dumps, 1)
+        self.assertEqual(self.clock[0], 0)
+
+    def test_interval_is_capped_by_remaining_timeout(self) -> None:
+        adb = FakeAdb()
+        engine = self.make_engine(adb)
+        action = Action(
+            "click",
+            {"texts": ["不存在"], "timeout_seconds": 0.25, "interval_seconds": 10},
+        )
+        with self.assertRaises(ActionError):
+            self.run_action(engine, action)
+        self.assertEqual(adb.dumps, 1)
+        self.assertAlmostEqual(self.clock[0], 0.25)
+
+    def test_slow_probe_does_not_trigger_an_extra_wait(self) -> None:
+        engine = self.make_engine()
+
+        def slow_probe() -> bool:
+            self.sleep(2)
+            return False
+
+        self.assertFalse(engine._poll_until(1, 10, slow_probe, "detect"))
+        self.assertEqual(self.clock[0], 2)
+
+    def test_transient_errors_still_allow_later_matches(self) -> None:
+        adb = FakeAdb()
+        engine = self.make_engine(adb)
+        with patch.object(adb, "dump_ui", side_effect=[AdbError("busy"), adb.ui_xml]):
+            self.run_action(engine, Action("click", {"texts": ["领取"]}))
+        self.assertEqual(adb.taps, [(60, 50)])
+        self.assertAlmostEqual(self.clock[0], 0.5)
+
+    def test_default_wait_wakes_on_the_stop_event(self) -> None:
+        engine = self.make_engine(sleep_function=None)
+
+        def stop_while_waiting(seconds: float) -> bool:
+            engine.request_stop()
+            return True
+
+        with patch.object(
+            engine._stop_event, "wait", side_effect=stop_while_waiting
+        ) as wait:
+            result = engine.run(make_task(actions=[Action("wait", {"seconds": 30})]))
+        wait.assert_called_once_with(30)
+        self.assertEqual(result.status, RunStatus.STOPPED)
 
 
 class DetectTests(EngineTestCase):

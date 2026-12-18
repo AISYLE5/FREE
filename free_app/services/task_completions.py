@@ -155,10 +155,8 @@ def completed_task_ids(
     """
 
     target = day or date.today()
-    completed: list[str] = []
-    for task_id in task_ids:
-        if task_id in completed:
-            continue
-        if is_completed_on(completions, task_id, target):
-            completed.append(task_id)
-    return completed
+    return [
+        task_id
+        for task_id in dict.fromkeys(task_ids)
+        if is_completed_on(completions, task_id, target)
+    ]

@@ -598,6 +598,9 @@ class BatchTaskWorker(_WorkerBase):
                 error=str(exc),
             )
         try:
+            # 引擎构建期间发出的停止请求可能还没有可通知的引擎。
+            if self._stop_requested.is_set():
+                return RunResult.stopped(task.id, len(task.actions))
             return _run_engine_attempt(engine, task, self.log_message.emit)
         finally:
             self._current_engine = None
@@ -605,5 +608,6 @@ class BatchTaskWorker(_WorkerBase):
     @Slot()
     def stop(self) -> None:
         self._stop_requested.set()
-        if self._current_engine is not None:
-            self._current_engine.request_stop()
+        engine = self._current_engine
+        if engine is not None:
+            engine.request_stop()
